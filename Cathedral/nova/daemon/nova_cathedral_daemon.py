@@ -65,6 +65,43 @@ _SELF_EDIT_PROTECTED = {
         "it is the self-edit loop's most frequent target and its edits have "
         "repeatedly broken the oracle command silently — pinned by "
         "tests/test_oracle_contract.py",
+
+    # ── the trust boundary ────────────────────────────────────────────────
+    # Added 2026-09-07, on an outside review that named the one thing four
+    # operators had all missed:
+    #
+    #   "Nova may propose changes to the machinery that evaluates Nova, but
+    #    she may not autonomously weaken the guards that authorize, validate,
+    #    sandbox, or roll back her own edits."
+    #
+    # That was not a hypothetical. On 2026-09-06 guards were added to
+    # evolution_engine.py to stop the self-review applying its own declines as
+    # file edits — and evolution_engine.py was itself reachable by the loop.
+    # Nova could have removed the check that stops her writing "NOTHING" into
+    # her source, and nothing would have objected.
+    #
+    # Note what this does and does not do. The guard sits in
+    # _self_evolve_file, which runs *after* store_improvement, so a proposal
+    # about one of these files is still recorded and still reaches the
+    # Observer. What is refused is the unattended application. Proposing is
+    # participation; silently disarming your own referee is not.
+    "evolution_engine.py":
+        "it holds the guards that reject the self-review's own non-answers "
+        "(is_declined, echoes_the_prompt) and the sqlite coercion that keeps "
+        "model-written JSON from aborting the evolution cycle — the loop must "
+        "not be able to disarm what checks the loop",
+    "echo.py":
+        "it is the output guard: refusal detection, prompt-echo and "
+        "state-echo checks. Weakening it would let exactly the answers it "
+        "exists to catch be stored as knowledge and fed back as evidence",
+    "code_sandbox.py":
+        "it validates model-written code before execution. Its blocklist is "
+        "the only thing between a generated snippet and a shell, and an edit "
+        "here would not fail loudly — it would simply permit more",
+    "playground.py":
+        "it is the containment for what the Council builds: no execution, no "
+        "path traversal, no merging between seats. A sandbox that can rewrite "
+        "its own walls is not one",
 }
 
 # Deliberately independent of nova_self_builder / any optional module below —
