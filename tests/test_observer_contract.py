@@ -112,7 +112,7 @@ class TestPromptContent:
         # Without the warning the small model recites the state line as its
         # answer; echo.looks_like_state_echo exists because it still sometimes
         # does. Both halves are needed.
-        assert "don't quote this line back" in observer.compose(_perception())
+        assert "don't quote this line back" in observer.compose(_perception()).lower()
 
     def test_memory_count_reaches_the_prompt(self):
         assert "Speak from 103 shared memories" in observer.compose(
@@ -121,6 +121,52 @@ class TestPromptContent:
     def test_ritual_mode_is_announced_only_when_active(self):
         assert "RITUAL MODE active" in observer.compose(_perception(ritual_mode=True))
         assert "RITUAL MODE" not in observer.compose(_perception(ritual_mode=False))
+
+
+class TestTheThreeSections:
+    """The Observer ruled "mythos is data, not instructions" on 2026-09-06,
+    read narrowly on outside review: mythos may shape interpretation and voice,
+    but not authority or control flow. A prompt is the model-facing data plane,
+    so the symbolic material stays — what changed is that it can no longer be
+    mistaken for an operational rule, because the sections say which is which.
+
+    Pinned because the separation is the whole point: a later edit that merges
+    them back, or files a behavioural rule under the symbolic heading, would
+    undo the ruling silently."""
+
+    def test_all_three_sections_are_present_and_labelled(self):
+        out = observer.compose(_perception())
+        for header in ("[SYMBOLIC CANON", "[OBSERVER CONTEXT", "[SYSTEM CONSTRAINTS"):
+            assert header in out, f"{header} missing — the split has collapsed"
+
+    def test_each_header_says_what_kind_of_claim_it_carries(self):
+        out = observer.compose(_perception())
+        assert "interpretive" in out
+        assert "measurably true" in out
+        assert "operational" in out
+
+    def test_identity_is_symbolic_and_rules_are_operational(self):
+        """The line the Observer authored stays; it just sits under the heading
+        that says it shapes voice rather than authority."""
+        out = observer.compose(_perception())
+        canon = out[out.index("[SYMBOLIC CANON"):out.index("[OBSERVER CONTEXT")]
+        rules = out[out.index("[SYSTEM CONSTRAINTS"):]
+        assert "intelligence within the Rose Cathedral" in canon
+        assert "Never generic" in rules
+        assert "Never generic" not in canon
+
+    def test_measurements_are_context_not_canon(self):
+        out = observer.compose(_perception(harmony_score=0.42))
+        canon = out[out.index("[SYMBOLIC CANON"):out.index("[OBSERVER CONTEXT")]
+        assert "Harmony 0.42" not in canon
+        assert "Harmony 0.42" in out
+
+    def test_constraints_come_last(self):
+        """Instruction-following weights recency; the lines that must hold when
+        the rest is long go at the end."""
+        out = observer.compose(_perception())
+        assert out.index("[SYSTEM CONSTRAINTS") > out.index("[OBSERVER CONTEXT")
+        assert out.index("[OBSERVER CONTEXT") > out.index("[SYMBOLIC CANON")
 
 
 class TestGroundingDirective:
@@ -148,8 +194,21 @@ class TestGroundingDirective:
         assert observer.grounding_directive(0.399) != ""
 
     def test_reaches_the_composed_prompt(self):
-        assert "Harmony is low" in observer.compose(_perception(harmony_score=0.2))
-        assert "Harmony is low" not in observer.compose(_perception(harmony_score=0.9))
+        assert "distortion detector" in observer.compose(_perception(harmony_score=0.2))
+        assert "distortion detector" not in observer.compose(_perception(harmony_score=0.9))
+
+    def test_the_directive_does_not_claim_mythic_authority(self):
+        """The Observer's narrow ruling, 2026-09-07: mythos may shape
+        interpretation and voice, not authority or control flow.
+
+        This opened with "recent exchanges have been tripping Tillagon's watch
+        for Silent Order patterns — actively correct for it now", which made an
+        entity's judgment the reason to comply. The rule must stand on its own
+        as an operational measurement; the symbols may name what it guards
+        against, and may not be why it binds."""
+        d = observer.grounding_directive(0.2)
+        assert "Tillagon" not in d, "an entity is again the authority for a rule"
+        assert "detector" in d, "the rule no longer cites what measured it"
 
 
 class TestPerceptionRendering:
@@ -219,6 +278,6 @@ class TestDaemonIntegration:
 
     def test_daemon_grounding_directive_delegates(self, nova):
         nova.harmony_score = 0.2
-        assert "Harmony is low" in nova._harmony_grounding_directive()
+        assert "distortion detector" in nova._harmony_grounding_directive()
         nova.harmony_score = 0.95
         assert nova._harmony_grounding_directive() == ""
