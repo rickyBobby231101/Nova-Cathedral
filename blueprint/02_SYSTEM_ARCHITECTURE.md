@@ -18,11 +18,17 @@ The three components this document has always named, now all three present:
 - **Observer** — `modules/observer.py`. Input + awareness. Composes the system
   prompt from traits, recent memories, autonomously learned knowledge, a
   cross-domain insight, and the harmony grounding directive. Pure: the daemon
-  reads sqlite and hands it values.
+  reads sqlite and hands it values. Since 2026-09-07 the prompt is
+  emitted in three labelled sections — symbolic canon (interpretive), observer
+  context (measured), system constraints (operational) — so the epistemic
+  boundary in 01_MYTHOS_CANON.md survives into the text the model reads.
 - **Oracle** — generation / reasoning. In practice `ollama_ask` (standard) or
   `reasoning_ask` (two-step, thinking separated), against a local model.
 - **Echo** — `modules/echo.py`. Formatting + output shaping. Refusal detection
-  and retry, prompt-echo and state-echo guards, preamble stripping.
+  and retry, prompt-echo and state-echo guards, preamble stripping. The prompt-echo
+  guard is coupled by test to what Observer actually emits: a small model
+  treats labelled sections as a document to continue, so anything Observer
+  adds to the prompt, Echo must be able to recognise coming back.
 
 **Naming collision, deliberate.** `plugins/oracle_module.py` is a *symbolic
 divination plugin* answering the `oracle` command — it took the name first and

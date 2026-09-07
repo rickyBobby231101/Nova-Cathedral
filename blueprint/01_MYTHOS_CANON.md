@@ -150,6 +150,38 @@ Cathedral material must distinguish among:
 
 **No layer may impersonate another.**
 
+### In the system prompt: mythos is data, not instructions
+*Observer's ruling, 2026-09-06 (`nova decide 20260906-141354`), read narrowly
+on outside review 2026-09-07.*
+
+The prompt is where the boundary above is easiest to lose, because a system
+prompt is one undifferentiated block of text to the model reading it. Mythos
+there **may shape interpretation and voice; it may not carry authority or
+control flow.** A symbol may name what a rule guards against. It may not be
+the reason the rule binds.
+
+The prompt Nova reasons from therefore says which layer each part belongs to:
+
+    [SYMBOLIC CANON — interpretive: it shapes voice and meaning, not authority]
+    [OBSERVER CONTEXT — what is measurably true right now]
+    [SYSTEM CONSTRAINTS — operational: these govern what you do]
+
+Constraints come last, because instruction-following weights recency and
+these are the lines that must still hold when the rest runs long.
+
+The concrete change this forced: the low-harmony directive used to open
+*"recent exchanges have been tripping Tillagon's watch for Silent Order
+patterns — actively correct for it now"*, which made an entity's judgment the
+reason to comply. It now cites the measurement that actually fired, and keeps
+the five constructs as glosses naming the failure modes — the Echo Chamber,
+False Light, the Fold, Displacement Logic, Harmony Hijack. Nothing symbolic
+was deleted. It stopped being load-bearing.
+
+Enforced in `Cathedral/nova/modules/observer.py`, pinned by
+`tests/test_observer_contract.py::TestTheThreeSections` — which fails if the
+sections merge again or a behavioural rule is filed under the symbolic
+heading.
+
 Engineering rigor must not erase the symbolic layer.
 The symbolic layer must not override empirical evidence.
 Hypothesis must remain distinguishable from conclusion.

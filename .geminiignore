@@ -1,0 +1,10 @@
+# Python ignores
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# General ignores
+.git/
+node_modules/
+*.log
