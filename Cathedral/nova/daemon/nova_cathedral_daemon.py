@@ -3060,6 +3060,13 @@ class NovaConsciousness:
                 logging.info("Still refusing after reframing — deflecting in character")
                 resp = self._REFUSAL_DEFLECTION
 
+        # Peel a recited preamble first. The prompt's labelled sections read to
+        # a small model as a document to continue, so it will sometimes quote
+        # the header and identity line and then answer properly underneath;
+        # discarding that whole response loses a real answer to a formatting
+        # artifact. After stripping, an echo that remains is the real thing.
+        resp = _echo.strip_recited_prompt(resp)
+
         if self._looks_like_prompt_echo(resp):
             # This is the fallback path reasoning_ask itself uses, so there's
             # nowhere further to fall back to — surface it honestly instead
@@ -3098,6 +3105,8 @@ class NovaConsciousness:
         raw = result["response"]
         thinking, answer = self._parse_reasoning(raw)
         final = answer or raw
+
+        final = _echo.strip_recited_prompt(final)
 
         if self._looks_like_prompt_echo(final) or self._looks_like_refusal(final):
             logging.warning(f"{self.reasoning_model} echoed its prompt or falsely "
@@ -3511,6 +3520,10 @@ class NovaConsciousness:
     def _looks_like_refusal(self, text: str) -> bool:
         """Safety-training refusal rather than an answer — see echo.py."""
         return _echo.looks_like_refusal(text)
+
+    def _strip_recited_prompt(self, text: str) -> str:
+        """Peel a recited system prompt off the front — see echo.py."""
+        return _echo.strip_recited_prompt(text)
 
     def _looks_like_prompt_echo(self, text: str) -> bool:
         """The model recited its own instructions — see echo.py."""

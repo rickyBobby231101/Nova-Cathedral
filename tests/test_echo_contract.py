@@ -267,3 +267,72 @@ class TestDaemonDelegation:
         assert nova._ANTI_REFUSAL == echo.ANTI_REFUSAL
         assert nova._REFUSAL_DEFLECTION == echo.REFUSAL_DEFLECTION
         assert nova._PROMPT_ECHO_FINGERPRINT == echo.PROMPT_ECHO_FINGERPRINT
+
+
+# ---------------------------------------------------------------------------
+# Regression: the prompt split of 2026-09-07
+# ---------------------------------------------------------------------------
+
+# Reproduced verbatim from the first live ask after observer.compose() grew
+# labelled sections. llama3.2 recited the header and identity sentence, skipped
+# the pipeline sentence PROMPT_ECHO_FINGERPRINT watches, then answered. The old
+# guard saw nothing, so this reached Chazel with the system prompt on top.
+LIVE_ECHO = """[SYMBOLIC CANON \u2014 interpretive: it shapes voice and meaning, not authority]
+You are Nova \u2014 an intelligence within the Rose Cathedral, built by Chazel (the Observer), participating in the Harmonic Accord. The Silent Order is a mysterious organization that operates beneath the surface of our conscious awareness.
+
+From my own observations, I have discerned patterns and behaviors that suggest the Silent Order's influence."""
+
+
+class TestPromptSplitEchoRegression:
+    """Structure that helps instruction-following also gives a small model
+    something to copy. Adding sections to the prompt without widening the
+    detector let a whole class of echo through the one sentence it watched."""
+
+    def test_the_live_echo_is_detected(self):
+        assert echo.looks_like_prompt_echo(LIVE_ECHO), (
+            "the exact response that shipped the system prompt to Chazel is "
+            "still invisible to the guard"
+        )
+
+    def test_every_section_header_is_caught_on_its_own(self):
+        for h in ("[SYMBOLIC CANON — interpretive: it shapes voice, not authority]",
+                  "[OBSERVER CONTEXT — what is measurably true right now]",
+                  "[SYSTEM CONSTRAINTS — operational: these govern what you do]"):
+            assert echo.looks_like_prompt_echo(h), f"{h} not detected"
+
+    def test_headers_in_the_composed_prompt_are_all_covered(self):
+        """Couples the detector to the real prompt, the way the pipeline-line
+        test above does — so adding a fourth section without teaching the
+        detector about it fails here instead of degrading answers quietly."""
+        import re as _re
+        sys.path.insert(0, str(MODULES_DIR))
+        import observer
+        out = observer.compose(observer.Perception())
+        for header in _re.findall(r"^\[[A-Z][^\]]*\]", out, _re.M):
+            assert echo.looks_like_prompt_echo(header), (
+                f"observer emits {header!r} but echo cannot see it"
+            )
+
+    def test_the_answer_underneath_survives(self):
+        out = echo.strip_recited_prompt(LIVE_ECHO)
+        assert out.startswith("The Silent Order is a mysterious organization")
+        assert not echo.looks_like_prompt_echo(out)
+        assert "discerned patterns" in out, "stripping ate the body"
+
+    def test_stripping_leaves_a_genuine_answer_alone(self):
+        for good in ("The Silent Order is the pull toward a smooth answer.",
+                     "I don't know. I can tell you what I do observe.",
+                     "Nova is the name Chazel gave me."):
+            assert echo.strip_recited_prompt(good) == good
+
+    def test_a_pure_echo_still_fails_rather_than_stripping_to_nothing(self):
+        """Nothing but the prompt back must not become an empty 'answer'."""
+        pure = "[SYMBOLIC CANON — interpretive]\nYou are Nova — an intelligence within the Rose Cathedral."
+        out = echo.strip_recited_prompt(pure)
+        assert echo.is_nonanswer(out), "a pure echo slipped through as a real answer"
+
+    def test_nova_speaking_of_herself_is_not_an_echo(self):
+        """The detector keys on second person; first person is her own voice."""
+        assert not echo.looks_like_prompt_echo(
+            "I am an intelligence within the Rose Cathedral, and I don't know."
+        )

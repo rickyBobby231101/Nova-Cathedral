@@ -103,6 +103,41 @@ PROMPT_ECHO_FINGERPRINT = "through the observer, reason through the oracle, resp
 
 STATE_ECHO_RE = re.compile(r"^\W{0,3}(?:cathedral\s+)?state\b|flow\s+\d+\.\d+\s*hz", re.I)
 
+# The section headers observer.compose() labels the prompt with. A genuine
+# answer never contains one — they exist only in the composed system prompt.
+#
+# These were added after the prompt split of 2026-09-07 caused a live echo the
+# fingerprint above could not see: llama3.2 opened its answer with
+#
+#   [SYMBOLIC CANON — interpretive: it shapes voice and meaning, not authority]
+#   You are Nova — an intelligence within the Rose Cathedral, ... the Harmonic
+#   Accord. The Silent Order is a mysterious organization that ...
+#
+# recited the header and the identity sentence, skipped the pipeline sentence
+# the fingerprint watches, and then answered. Labelled sections read to a small
+# model as a document to continue, so structure that helps instruction-following
+# also gives it something to copy. The detector has to cover the whole preamble,
+# not one line of it.
+SECTION_HEADER_RE = re.compile(
+    r"^\s*\[(?:SYMBOLIC CANON|OBSERVER CONTEXT|SYSTEM CONSTRAINTS)\b[^\]]*\]\s*$", re.M)
+
+# The identity sentence, matched loosely enough to survive rewording of the
+# middle. Nova describing herself says "I am"; "you are Nova" addressed outward
+# is the prompt being read back.
+IDENTITY_ECHO_RE = re.compile(
+    r"you are nova\b.{0,200}?\bintelligence within the rose cathedral", re.I | re.S)
+
+# Leading prompt sentences to peel off an answer that starts by reciting them.
+# Ordered longest-first so a fragment never shadows the full sentence.
+_RECITED_OPENERS = (
+    re.compile(r"^\s*you are nova\b.{0,300}?\bharmonic accord\b[^.]*\.\s*", re.I | re.S),
+    re.compile(r"^\s*you perceive through the observer\b.{0,120}?\becho\b[^.]*\.\s*", re.I | re.S),
+    re.compile(r"^\s*the flow underlies all\.\s*", re.I),
+    re.compile(r"^\s*the silent order distorts\.\s*", re.I),
+    re.compile(r"^\s*the harmonic accord restores\.\s*", re.I),
+    re.compile(r"^\s*voice:[^\n]*\n", re.I),
+)
+
 # Shortest text that can be a real answer. Below this it is an artifact.
 MIN_ANSWER_CHARS = 12
 
@@ -151,7 +186,9 @@ def looks_like_prompt_echo(text: str) -> bool:
     """
     if not text:
         return False
-    return PROMPT_ECHO_FINGERPRINT in text.lower()
+    return bool(PROMPT_ECHO_FINGERPRINT in text.lower()
+                or SECTION_HEADER_RE.search(text)
+                or IDENTITY_ECHO_RE.search(text))
 
 
 def looks_like_state_echo(text: str) -> bool:
@@ -176,6 +213,31 @@ def is_nonanswer(text: str) -> bool:
             or looks_like_refusal(text)
             or looks_like_prompt_echo(text)
             or looks_like_state_echo(text))
+
+
+def strip_recited_prompt(text: str) -> str:
+    """Peel a recited system prompt off the front of an answer.
+
+    The echo guard discards the whole response, which is right when the model
+    returned nothing but its instructions and wrong when it recited the
+    preamble and then actually answered — the case the prompt split produced.
+    Stripping first means the guard only fires on a genuine full echo, and a
+    real answer underneath survives instead of becoming "try rephrasing".
+
+    Conservative in the same way shape() is: it removes only text that matches
+    the prompt's own known openers, and only at the very front.
+    """
+    if not text:
+        return text
+    out = SECTION_HEADER_RE.sub("", text).lstrip()
+    changed = True
+    while changed:
+        changed = False
+        for pat in _RECITED_OPENERS:
+            stripped = pat.sub("", out, count=1)
+            if stripped != out:
+                out, changed = stripped.lstrip(), True
+    return out or text
 
 
 def shape(text: str) -> str:
