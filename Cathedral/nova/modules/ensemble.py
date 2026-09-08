@@ -44,9 +44,23 @@ DRAFTERS = ("ollama", "ollama:gemma", "ollama:llama")
 SYNTHESISER = "ollama"
 REVIEWER = "gemini"
 
-# Generous. A 4b model on CPU that also has to be loaded first is not fast, and
-# a timeout that fires mid-generation wastes the whole model load.
-STAGE_TIMEOUT = 420.0
+# A timeout that fires mid-generation wastes the entire model load, so this is
+# set from measurement rather than taste. First live run, 2026-09-08, at 420s:
+#
+#   frame      deepseek-r1:1.5b   183.9s  ✓
+#   draft      qwen3:4b           421.3s  ✗ timed out
+#   draft      gemma3:4b          424.0s  ✗ timed out
+#   draft      llama3.2:3b        141.6s  ✓
+#
+# Both 4b models died within four seconds of the limit — almost certainly
+# seconds from finishing — and took 845 of the run's 1172 seconds with them.
+# The 4b lineages need roughly seven minutes each on this CPU once the load is
+# paid, so the ceiling has to sit well clear of that, not just above it.
+#
+# The cost of a too-generous timeout is waiting on a seat that was never going
+# to answer. The cost of a too-tight one is losing a seat that would have. On a
+# box where each stage costs a model load, the second is much worse.
+STAGE_TIMEOUT = 900.0
 
 
 @dataclass

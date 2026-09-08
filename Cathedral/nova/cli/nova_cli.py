@@ -361,6 +361,12 @@ def cmd_ensemble(args) -> int:
 
     if args.verbose:
         print("\nSTAGES\n" + ensemble.summary(r))
+        # The framing is shown because a drafter can reject it, and the first
+        # live run did exactly that ("the provided framing seems to be
+        # incorrect") with no way to see what it was objecting to.
+        fr = r.of("frame")
+        if fr:
+            print(f"\n--- framing · {fr.seat} ({fr.model}) ---\n{fr.text}")
         for d in r.drafts:
             print(f"\n--- draft · {d.seat} ({d.model}) ---\n{d.text}")
     else:
