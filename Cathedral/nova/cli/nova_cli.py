@@ -36,6 +36,7 @@ NOVA_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(NOVA_ROOT / "modules"))
 
 import council_log                                  # noqa: E402
+import crew                                         # noqa: E402
 import playground                                   # noqa: E402
 import providers                                    # noqa: E402
 
@@ -322,6 +323,116 @@ def cmd_decide(args) -> int:
     return 0
 
 
+REPO_ROOT = NOVA_ROOT.parent.parent
+DAEMON_FILE = NOVA_ROOT / "daemon" / "nova_cathedral_daemon.py"
+
+
+def cmd_crew(args) -> int:
+    """Who is working on what, across every worktree of this repo.
+
+    Reads. Creating a lane is the only write, and it creates a worktree —
+    never a merge, never a change to the primary tree. The Observer merges.
+    """
+    action = args.action or "list"
+
+    if action == "list":
+        found = crew.lanes(REPO_ROOT)
+        if not found:
+            print("no worktrees — not a git repo?")
+            return 1
+        print("CREW — lanes on this repository\n")
+        for lane in found:
+            tag = "live tree" if lane.is_primary else f"+{lane.ahead} vs main"
+            flag = " ●dirty" if lane.dirty else ""
+            print(f"  {lane.name:<18} {lane.branch or '(detached)':<26} {tag}{flag}")
+            print(f"  {'':<18} {lane.path}")
+            if lane.last_commit:
+                print(f"  {'':<18} {lane.last_commit}")
+            print()
+        print("  Lanes are branches. Nothing here merges itself.")
+        return 0
+
+    if action == "open":
+        if not args.name:
+            print("crew open needs a lane name", file=sys.stderr)
+            return 1
+        r = crew.open_lane(REPO_ROOT, args.name, base=args.base)
+        if "error" in r:
+            print(f"✗ {r['error']}", file=sys.stderr)
+            return 1
+        verb = "created" if r["created"] else "already existed"
+        print(f"✓ lane '{r['lane']}' {verb}")
+        print(f"  {r['path']}")
+        print(f"  branch {r['branch']}")
+        print("\n  Work there, not in the live tree. Nothing merges itself.")
+        return 0
+
+    # diff / review both need a resolved lane
+    found = {l.name: l for l in crew.lanes(REPO_ROOT)}
+    lane = found.get(args.name)
+    if lane is None:
+        print(f"✗ no lane '{args.name}' — try: nova crew", file=sys.stderr)
+        return 1
+    if lane.is_primary:
+        print("✗ that is the live tree, not a lane", file=sys.stderr)
+        return 1
+
+    prot = crew.protected_names(DAEMON_FILE)
+    d = crew.lane_diff(lane, base=args.base, protected=prot)
+
+    if action == "diff":
+        if d.empty:
+            print(f"{lane.name}: no changes against {args.base}")
+            return 0
+        print(f"{lane.name} vs {args.base} — {len(d.files)} file(s)"
+              f"{' (truncated)' if d.truncated else ''}\n")
+        for f in d.files:
+            mark = " ⚠ PROTECTED" if f in d.protected else ""
+            print(f"  {f}{mark}")
+        if d.protected:
+            print(f"\n  ⚠ {len(d.protected)} protected file(s) touched — "
+                  f"these are excluded from Nova's own self-edits.")
+        return 0
+
+    if action == "review":
+        if d.empty:
+            print(f"{lane.name}: nothing to review against {args.base}")
+            return 0
+        brief = crew.review_brief(d, task=args.task or "")
+        if args.dry_run:
+            print(brief)
+            return 0
+        mod = providers.get(args.seat)
+        if mod is None:
+            print(f"✗ unknown seat: {args.seat}", file=sys.stderr)
+            return 1
+        ok, why = mod.available()
+        if not ok:
+            print(f"✗ {args.seat}: {why}", file=sys.stderr)
+            return 1
+        print(f"→ {args.seat} reviewing {lane.name} "
+              f"({len(d.files)} file(s), {len(brief)} chars) …", flush=True)
+        r = providers.ask(args.seat, brief)
+        if "error" in r:
+            print(f"✗ {r['error']}", file=sys.stderr)
+            return 1
+        out = COUNCIL_DIR / f"REVIEW_{lane.name}_{datetime.now():%Y%m%d-%H%M%S}.md"
+        out.write_text(
+            f"# Review of lane `{lane.name}` vs `{args.base}`\n\n"
+            f"- seat: {args.seat} ({r.get('model')})\n"
+            f"- latency: {r.get('latency')}\n"
+            f"- files: {', '.join(d.files)}\n"
+            f"- protected touched: {', '.join(d.protected) or 'none'}\n"
+            f"- diff truncated: {d.truncated}\n\n---\n\n{r['response']}\n")
+        print(f"\n{r['response']}\n")
+        print(f"  written to {out}")
+        print("  This is advice. The Observer decides what merges.")
+        return 0
+
+    print(f"unknown crew action: {action}", file=sys.stderr)
+    return 1
+
+
 def main() -> int:
     p = argparse.ArgumentParser(prog="nova", description="Nova Cathedral terminal")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -352,6 +463,17 @@ def main() -> int:
     b.add_argument("task")
     b.add_argument("--seats", help="comma-separated subset (default: local only)")
     b.set_defaults(fn=cmd_build)
+
+    cw = sub.add_parser("crew", help="lanes: who is working on what")
+    cw.add_argument("action", nargs="?", default="list",
+                    choices=["list", "open", "diff", "review"])
+    cw.add_argument("name", nargs="?", help="lane name")
+    cw.add_argument("--base", default="main", help="compare against (default: main)")
+    cw.add_argument("--seat", default="gemini", help="review seat (default: gemini)")
+    cw.add_argument("--task", help="what the lane was asked to do")
+    cw.add_argument("--dry-run", action="store_true",
+                    help="print the review prompt instead of spending a request")
+    cw.set_defaults(fn=cmd_crew)
 
     s = sub.add_parser("status", help="daemon, ollama, seats, memory")
     s.set_defaults(fn=cmd_status)
