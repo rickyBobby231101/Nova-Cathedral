@@ -3,9 +3,10 @@ mythos — the chapters, read as a source the Cathedral can cite.
 
 The Harmonic Accord has two halves that never met. The Entity Chapel in the
 GUI shows Tillagon, Eyemoeba, Phoenix, Zorya, Jorlaan and the Weaver with live
-measured stages out of the database. The prose that says who they *are* lives
-in `~/Mythos/chapters/` — recovered 2026-09-05, a separate repository, and
-until now unreachable from anything Nova renders.
+measured stages out of the database. The prose that says who they *are* was
+recovered 2026-09-05 into a separate repository, unreachable from anything
+Nova rendered. It now lives at `mythos/` in this tree, folded in on
+2026-09-08 with its own history intact.
 
 So the Chapel could tell you Tillagon's activity stage and not one word of
 "He did not question. He did not doubt. He simply was."
@@ -17,8 +18,9 @@ restraint is deliberate — blueprint/01_MYTHOS_CANON.md marks the symbolic
 layer as interpretive, and a generated gloss presented beside real prose would
 be exactly the impersonation that file forbids.
 
-Read-only, and defensive about it: the Mythos repository is a separate git
-tree the Observer edits by hand. Nothing here writes to it, and a missing or
+Read-only, and defensive about it: the chapters are prose the Observer
+writes by hand, and being in the same repository as the code does not make
+them the code's to edit. Nothing here writes to them, and a missing or
 half-written chapters directory returns empty rather than raising into the
 GUI's request thread.
 """
@@ -28,7 +30,19 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-MYTHOS_ROOT = Path.home() / "Mythos"
+# The Mythos lives inside this repository as of 2026-09-08 — folded in with
+# `git subtree add --prefix=mythos`, so its four commits are Cathedral history
+# rather than a second repo's. The Observer's instruction was plain:
+# everything should be part of Nova Cathedral.
+#
+# ~/Mythos is still checked for, second. It is not dead: the pre-fold clone is
+# still on disk with an unmerged chapter-4 draft on a branch, and deleting a
+# repository to tidy a path is not a trade this project makes. In-repo wins so
+# that a checkout is self-contained and the GUI reads what the branch says.
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+MYTHOS_ROOT = _REPO_ROOT / "mythos"
+if not (MYTHOS_ROOT / "chapters").is_dir():
+    MYTHOS_ROOT = Path.home() / "Mythos"
 CHAPTERS_DIR = MYTHOS_ROOT / "chapters"
 
 # The Chapel's six, plus the two figures the chapters centre on. Keys match the
