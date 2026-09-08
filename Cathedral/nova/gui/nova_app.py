@@ -2,6 +2,7 @@
 """Nova Cathedral GUI — desktop app, direct Ollama backend, no daemon required."""
 import os, sys, json, signal, logging, threading, subprocess, urllib.request, urllib.error
 import http.server, socketserver, socket as _socket
+import time
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 
@@ -27,6 +28,46 @@ try:
     import playground as _playground
 except Exception:                                    # noqa: BLE001
     _playground = None
+try:
+    import ensemble as _ensemble
+    import providers as _providers
+except Exception:                                    # noqa: BLE001
+    _ensemble = _providers = None
+
+# An ensemble run is minutes long — one model fits in RAM, so every stage pays
+# a load. A request that blocked for that would be dead in the browser long
+# before it answered, so a run is a job: start it, then poll it. One at a time,
+# because two runs would fight over the single model slot and both would crawl.
+_ens_lock = threading.Lock()
+_ens_job = {"running": False, "task": "", "stages": [], "answer": "",
+            "started": 0.0, "done": False, "error": ""}
+
+
+def _ens_run(task: str, review: bool):
+    def on_stage(stage, seat, state):
+        with _ens_lock:
+            if state == "start":
+                _ens_job["stages"].append({"stage": stage, "seat": seat,
+                                           "state": "running"})
+            elif _ens_job["stages"]:
+                _ens_job["stages"][-1]["state"] = state
+    try:
+        r = _ensemble.run(task, _providers, review=review, on_stage=on_stage)
+        with _ens_lock:
+            _ens_job["answer"] = r.answer
+            rev = r.of("review")
+            _ens_job["review"] = rev.text if rev else ""
+            _ens_job["drafts"] = len(r.drafts)
+            _ens_job["elapsed"] = round(r.elapsed, 1)
+            if not r.answer:
+                _ens_job["error"] = "no seat produced a draft"
+    except Exception as e:                              # noqa: BLE001
+        with _ens_lock:
+            _ens_job["error"] = str(e)[:300]
+    finally:
+        with _ens_lock:
+            _ens_job["running"] = False
+            _ens_job["done"] = True
 
 HOME          = Path.home()
 CATHEDRAL     = HOME / "cathedral"
@@ -523,6 +564,31 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/eyemoeba/motifs":
             result = _daemon_call("eyemoeba_motifs", timeout=5.0, n=20)
             return result or {"motifs": []}
+
+        # ── the seats as one instrument ───────────────────────────────────────
+        if path == "/api/ensemble/start" and method == "POST":
+            if _ensemble is None:
+                return {"error": "ensemble not available"}
+            task = (bd.get("task") or "").strip()
+            if not task:
+                return {"error": "a task is required"}
+            with _ens_lock:
+                if _ens_job["running"]:
+                    return {"error": "a run is already in progress",
+                            "task": _ens_job["task"]}
+                _ens_job.update({"running": True, "task": task, "stages": [],
+                                 "answer": "", "review": "", "drafts": 0,
+                                 "started": time.time(), "done": False,
+                                 "error": "", "elapsed": 0})
+            threading.Thread(target=_ens_run, daemon=True,
+                             args=(task, bool(bd.get("review")))).start()
+            return {"started": True, "task": task}
+
+        if path == "/api/ensemble/status":
+            with _ens_lock:
+                j = dict(_ens_job)
+            j["running_for"] = round(time.time() - j["started"], 1) if j["started"] else 0
+            return j
 
         # ── the Council's own record ───────────────────────────────────────────
         #

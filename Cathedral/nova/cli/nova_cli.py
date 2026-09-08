@@ -37,6 +37,7 @@ sys.path.insert(0, str(NOVA_ROOT / "modules"))
 
 import council_log                                  # noqa: E402
 import crew                                         # noqa: E402
+import ensemble                                     # noqa: E402
 import playground                                   # noqa: E402
 import providers                                    # noqa: E402
 
@@ -327,6 +328,47 @@ REPO_ROOT = NOVA_ROOT.parent.parent
 DAEMON_FILE = NOVA_ROOT / "daemon" / "nova_cathedral_daemon.py"
 
 
+def cmd_ensemble(args) -> int:
+    """Run the seats as one instrument rather than polling them.
+
+    deepseek frames the problem, three lineages draft against that framing,
+    qwen synthesises, and gemini reviews if asked. Serial because only one
+    model fits in RAM — the stage lines print as it goes so a slow run reads
+    as progress rather than a hang.
+    """
+    print(f"ENSEMBLE — {args.task[:70]}{'…' if len(args.task) > 70 else ''}\n")
+
+    def on_stage(stage, seat, state):
+        if state == "start":
+            print(f"  → {stage:<10} {seat:<16} …", end="", flush=True)
+        else:
+            print(f" {'✓' if state == 'ok' else '✗'}", flush=True)
+
+    r = ensemble.run(args.task, providers, review=args.review, on_stage=on_stage)
+
+    if not r.answer:
+        print("\nNo seat produced a draft.", file=sys.stderr)
+        print(ensemble.summary(r), file=sys.stderr)
+        return 1
+
+    print("\n" + "─" * 70)
+    print(r.answer)
+    print("─" * 70)
+
+    rev = r.of("review")
+    if rev:
+        print("\nOUTSIDE REVIEW (" + rev.seat + "):\n" + rev.text)
+
+    if args.verbose:
+        print("\nSTAGES\n" + ensemble.summary(r))
+        for d in r.drafts:
+            print(f"\n--- draft · {d.seat} ({d.model}) ---\n{d.text}")
+    else:
+        print(f"\n  {len(r.drafts)} of {len(ensemble.DRAFTERS)} drafters answered "
+              f"· {r.elapsed:.0f}s · --verbose for stages")
+    return 0
+
+
 def cmd_crew(args) -> int:
     """Who is working on what, across every worktree of this repo.
 
@@ -463,6 +505,14 @@ def main() -> int:
     b.add_argument("task")
     b.add_argument("--seats", help="comma-separated subset (default: local only)")
     b.set_defaults(fn=cmd_build)
+
+    en = sub.add_parser("ensemble", help="the seats as a pipeline, not a poll")
+    en.add_argument("task")
+    en.add_argument("--review", action="store_true",
+                    help="add one outside review pass (spends a gemini request)")
+    en.add_argument("--verbose", action="store_true",
+                    help="show every stage and each draft")
+    en.set_defaults(fn=cmd_ensemble)
 
     cw = sub.add_parser("crew", help="lanes: who is working on what")
     cw.add_argument("action", nargs="?", default="list",

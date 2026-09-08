@@ -1126,6 +1126,22 @@
           <button class="purple" onclick="conveneCouncil()">CONVENE COUNCIL</button>
           <button onclick="conveneCouncil(true)">SELECTIVE COUNCIL</button>
         </div>
+        <!-- The same seats, composed instead of polled. deepseek frames the
+             problem, three lineages draft against that framing, qwen
+             synthesises and keeps the disagreement. Minutes, not seconds:
+             one model fits in RAM, so every stage pays a load. -->
+        <div class="btn-row" style="margin-top:4px">
+          <button onclick="startEnsemble(false)">RUN AS ENSEMBLE</button>
+          <button onclick="startEnsemble(true)">ENSEMBLE + OUTSIDE REVIEW</button>
+        </div>
+        <div style="font-size:10px;color:var(--text-dim);margin-top:2px">
+          Council polls the seats and you synthesize. Ensemble composes them:
+          frame → three drafts → one answer, disagreement kept. Takes minutes.
+        </div>
+        <div id="ensemble-panel" style="display:none;margin-top:8px">
+          <div id="ensemble-stages" style="font-size:11px;line-height:1.7;font-family:var(--mono)"></div>
+          <div id="ensemble-answer" class="council-result" style="margin-top:6px"></div>
+        </div>
         <div class="council-result" id="council-result"></div>
 
         <!-- The Council advises; the Observer rules. Sessions were written to
@@ -2123,6 +2139,49 @@ function selectEntity(key, cardEl) {
     panel.style.display = 'none';
   }
   loadMythosFor(key);
+}
+
+// ── the seats as one instrument ────────────────────────────────────────────
+
+let ensembleTimer = null;
+
+async function startEnsemble(review) {
+  const q = (document.getElementById('council-question').value || '').trim();
+  if (!q) { alert('Pose a question first.'); return; }
+  const r = await apiCall('/api/ensemble/start', 'POST', {task: q, review: review});
+  if (r && r.error) { alert(r.error); return; }
+  document.getElementById('ensemble-panel').style.display = 'block';
+  document.getElementById('ensemble-answer').innerHTML = '';
+  if (ensembleTimer) clearInterval(ensembleTimer);
+  pollEnsemble();
+  ensembleTimer = setInterval(pollEnsemble, 3000);
+}
+
+async function pollEnsemble() {
+  const j = await apiCall('/api/ensemble/status');
+  if (!j) return;
+  const mark = s => s === 'ok' ? '✓' : (s === 'fail' ? '✗' : '…');
+  document.getElementById('ensemble-stages').innerHTML =
+    (j.stages || []).map(s =>
+      `<div>${mark(s.state)} <span style="color:var(--text-dim)">${escHtml(s.stage)}</span> ` +
+      `${escHtml(s.seat)}</div>`).join('') +
+    (j.running ? `<div style="color:var(--text-dim)">running ${j.running_for}s — ` +
+                 `one model fits in RAM, each stage pays a load</div>` : '');
+  if (j.done) {
+    if (ensembleTimer) { clearInterval(ensembleTimer); ensembleTimer = null; }
+    const box = document.getElementById('ensemble-answer');
+    if (j.error) {
+      box.innerHTML = `<span style="color:var(--purple)">${escHtml(j.error)}</span>`;
+      return;
+    }
+    box.classList.add('visible');
+    box.innerHTML =
+      `<div style="white-space:pre-wrap;line-height:1.7">${escHtml(j.answer)}</div>` +
+      (j.review ? `<div class="e-label" style="margin-top:10px">OUTSIDE REVIEW</div>` +
+                  `<div style="white-space:pre-wrap;line-height:1.7">${escHtml(j.review)}</div>` : '') +
+      `<div style="font-size:10px;color:var(--text-dim);margin-top:6px">` +
+      `${j.drafts} drafters answered · ${j.elapsed}s</div>`;
+  }
 }
 
 // ── the Council's record, and the Observer's ruling ────────────────────────
