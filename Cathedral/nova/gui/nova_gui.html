@@ -963,6 +963,28 @@
           <span class="line"><span class="ts">[init]</span> <span class="info">Polling API every 15s…</span></span>
         </div>
       </div>
+
+      <!-- What is being made, and by whom. Kiro, aider and Claude each write
+           in their own worktree; the seats build in a sandbox that reaches no
+           tree at all. All of it was visible only from a terminal. Read-only:
+           nothing here merges a branch or runs a seat's code. -->
+      <div class="card">
+        <div class="card-title">The Build
+          <button style="margin-left:auto;font-size:10px;padding:2px 8px"
+                  onclick="loadCrewLanes();loadPlaygroundSessions()">REFRESH</button>
+        </div>
+        <div class="e-label">LANES — one writer per tree</div>
+        <div style="font-size:10px;color:var(--text-dim);margin:2px 0 4px">
+          Branches, not merges. The Observer merges.
+        </div>
+        <div id="crew-lanes" style="font-size:12px;line-height:1.6"></div>
+
+        <div class="e-label" style="margin-top:14px">PLAYGROUND — what the seats built</div>
+        <div style="font-size:10px;color:var(--text-dim);margin:2px 0 4px">
+          Nothing here has been executed, reviewed, or merged.
+        </div>
+        <div id="playground-sessions" style="font-size:12px;line-height:1.6"></div>
+      </div>
     </div>
 
     <!-- CHAT -->
@@ -1105,6 +1127,22 @@
           <button onclick="conveneCouncil(true)">SELECTIVE COUNCIL</button>
         </div>
         <div class="council-result" id="council-result"></div>
+
+        <!-- The Council advises; the Observer rules. Sessions were written to
+             ~/nova_council/sessions and read only by `nova status`, so rounds
+             sat undecided for days because nothing rendered mentioned them. -->
+        <div style="margin-top:14px">
+          <div class="e-label" style="display:flex;align-items:center;gap:8px">
+            THE RECORD
+            <span id="council-pending-badge" style="color:var(--purple);font-weight:normal"></span>
+            <button style="margin-left:auto;font-size:10px;padding:2px 8px"
+                    onclick="loadCouncilSessions()">REFRESH</button>
+          </div>
+          <div style="font-size:10px;color:var(--text-dim);margin:2px 0 6px">
+            The Council does not decide. Until a ruling is written here, the round stays open.
+          </div>
+          <div id="council-sessions" style="font-size:12px;line-height:1.6"></div>
+        </div>
       </div>
 
       <div class="card">
@@ -1699,6 +1737,8 @@ function showView(name, navEl) {
   if (name !== 'voice' && sttListening) stopListening();
   else if (name !== 'voice' && sttPollTimer) { clearInterval(sttPollTimer); sttPollTimer = null; }
   if (name === 'chat') loadNaveGreeting();
+  if (name === 'chapel') loadCouncilSessions();
+  if (name === 'dashboard') { loadCrewLanes(); loadPlaygroundSessions(); }
   if (name === 'goals') loadGoals();
   if (name === 'evolution') refreshEvolution();
   if (name === 'reflections') loadReflections();
@@ -2083,6 +2123,102 @@ function selectEntity(key, cardEl) {
     panel.style.display = 'none';
   }
   loadMythosFor(key);
+}
+
+// ── the Council's record, and the Observer's ruling ────────────────────────
+
+async function loadCouncilSessions() {
+  const box = document.getElementById('council-sessions');
+  if (!box) return;
+  const d = await apiCall('/api/council/sessions');
+  if (!d || !d.sessions || d.sessions.length === 0) {
+    box.innerHTML = '<span style="color:var(--text-dim)">No council sessions recorded yet.</span>';
+    document.getElementById('council-pending-badge').textContent = '';
+    return;
+  }
+  const badge = document.getElementById('council-pending-badge');
+  badge.textContent = d.pending ? (d.pending + ' awaiting your ruling') : 'all decided';
+  badge.style.color = d.pending ? 'var(--purple)' : 'var(--text-dim)';
+
+  box.innerHTML = d.sessions.map(s => {
+    const when = (s.timestamp || '').slice(0, 16).replace('T', ' ');
+    const head = `<div style="font-size:10px;color:var(--text-dim)">` +
+                 `${escHtml(s.session_id)} · ${when} · ${s.voices_heard} voice` +
+                 `${s.voices_heard === 1 ? '' : 's'}</div>`;
+    const req  = `<div style="margin:3px 0">${escHtml((s.request || '').slice(0, 240))}</div>`;
+    if (s.awaiting) {
+      return `<div style="margin:8px 0;padding:8px;border-left:2px solid var(--purple)">` +
+        head + req +
+        `<div style="display:flex;gap:6px;margin-top:5px">` +
+        `<input type="text" id="dec-${escHtml(s.session_id)}" placeholder="Your ruling…" style="flex:1">` +
+        `<button class="purple" style="font-size:10px;padding:2px 10px"` +
+        ` onclick="decideCouncil('${escHtml(s.session_id)}')">DECIDE</button></div></div>`;
+    }
+    return `<div style="margin:8px 0;padding:8px;border-left:2px solid var(--text-dim);opacity:.75">` +
+      head + req +
+      `<div style="color:var(--green,#5fd18c);font-size:11px;margin-top:3px">` +
+      `✓ ${escHtml(s.decision)}</div></div>`;
+  }).join('');
+}
+
+async function decideCouncil(sid) {
+  const el = document.getElementById('dec-' + sid);
+  const decision = (el && el.value || '').trim();
+  if (!decision) return;
+  const r = await apiCall('/api/council/decide', 'POST',
+                          {session_id: sid, decision: decision});
+  if (r && r.error) { alert(r.error); return; }
+  loadCouncilSessions();
+}
+
+// ── the lanes, and what the seats built ────────────────────────────────────
+
+async function loadCrewLanes() {
+  const box = document.getElementById('crew-lanes');
+  if (!box) return;
+  const d = await apiCall('/api/crew/lanes');
+  if (!d || !d.lanes || d.lanes.length === 0) {
+    box.innerHTML = '<span style="color:var(--text-dim)">No worktrees found.</span>';
+    return;
+  }
+  box.innerHTML = d.lanes.map(l => {
+    const tag = l.primary ? 'live tree' : ('+' + l.ahead + ' vs main');
+    const dirty = l.dirty ? ' <span style="color:var(--purple)">●dirty</span>' : '';
+    const prot = (l.protected && l.protected.length)
+      ? `<div style="color:var(--purple);font-size:10px;margin-top:3px">⚠ touches protected: ` +
+        escHtml(l.protected.join(', ')) + `</div>` : '';
+    const files = (l.files && l.files.length)
+      ? `<div style="font-size:10px;color:var(--text-dim);margin-top:2px">` +
+        escHtml(l.files.slice(0, 6).join(', ')) +
+        (l.files.length > 6 ? ` +${l.files.length - 6} more` : '') + `</div>` : '';
+    return `<div style="margin:8px 0;padding:8px;border-left:2px solid ${l.primary ? 'var(--text-dim)' : 'var(--purple)'}">` +
+      `<div><b>${escHtml(l.name)}</b> <span style="color:var(--text-dim);font-size:11px">` +
+      `${escHtml(l.branch || '(detached)')} · ${tag}</span>${dirty}</div>` +
+      `<div style="font-size:10px;color:var(--text-dim)">${escHtml(l.last_commit || '')}</div>` +
+      files + prot + `</div>`;
+  }).join('');
+}
+
+async function loadPlaygroundSessions() {
+  const box = document.getElementById('playground-sessions');
+  if (!box) return;
+  const d = await apiCall('/api/playground/sessions');
+  if (!d || !d.sessions || d.sessions.length === 0) {
+    box.innerHTML = '<span style="color:var(--text-dim)">Nothing built yet.</span>';
+    return;
+  }
+  box.innerHTML = d.sessions.map(s => {
+    const built = (s.seats || []).filter(x => x.status === 'ok');
+    return `<div style="margin:8px 0;padding:8px;border-left:2px solid var(--purple)">` +
+      `<div style="font-size:10px;color:var(--text-dim)">${escHtml(s.session_id)} · ` +
+      `${built.length}/${(s.seats || []).length} seats built · ` +
+      `${s.executed ? 'executed' : 'never executed'} · ` +
+      `${s.reviewed ? 'reviewed' : 'unreviewed'}</div>` +
+      `<div style="margin-top:3px">${escHtml((s.task || '').slice(0, 200))}…</div>` +
+      `<div style="font-size:10px;color:var(--text-dim);margin-top:3px">` +
+      built.map(b => escHtml(b.seat + ': ' + (b.files || []).join(', '))).join(' · ') +
+      `</div></div>`;
+  }).join('');
 }
 
 // ── the Mythos, read in the Chapel ──────────────────────────────────────────

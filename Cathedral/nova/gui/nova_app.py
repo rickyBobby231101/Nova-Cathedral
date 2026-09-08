@@ -15,6 +15,18 @@ try:
     import mythos as _mythos
 except Exception:                                    # noqa: BLE001
     _mythos = None                                   # the Chapel degrades, the GUI lives
+try:
+    import council_log as _council_log
+except Exception:                                    # noqa: BLE001
+    _council_log = None
+try:
+    import crew as _crew
+except Exception:                                    # noqa: BLE001
+    _crew = None
+try:
+    import playground as _playground
+except Exception:                                    # noqa: BLE001
+    _playground = None
 
 HOME          = Path.home()
 CATHEDRAL     = HOME / "cathedral"
@@ -511,6 +523,73 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/eyemoeba/motifs":
             result = _daemon_call("eyemoeba_motifs", timeout=5.0, n=20)
             return result or {"motifs": []}
+
+        # ── the Council's own record ───────────────────────────────────────────
+        #
+        # The Chapel could convene a Council and then showed nothing of what
+        # came back. Sessions were written to ~/nova_council/sessions and read
+        # only by `nova status`, so rounds sat undecided for days because the
+        # only thing that mentioned them was a terminal command. The Council
+        # advises; the Observer rules; this is where the ruling gets written.
+        if path == "/api/council/sessions":
+            if _council_log is None:
+                return {"sessions": [], "pending": 0}
+            sess = _council_log.load_sessions()
+            pend = _council_log.pending()
+            pend_ids = {s.get("session_id") for s in pend}
+            return {"pending": len(pend),
+                    "sessions": [{
+                        "session_id": x.get("session_id"),
+                        "timestamp": x.get("timestamp"),
+                        "request": x.get("request", ""),
+                        "voices_heard": x.get("voices_heard", 0),
+                        "decision": x.get("decision", ""),
+                        "decided_at": x.get("decided_at", ""),
+                        "awaiting": x.get("session_id") in pend_ids,
+                    } for x in reversed(sess)]}
+
+        if path == "/api/council/decide" and method == "POST":
+            if _council_log is None:
+                return {"error": "council_log not available"}
+            sid = bd.get("session_id", "")
+            decision = (bd.get("decision") or "").strip()
+            if not sid or not decision:
+                return {"error": "session_id and decision are both required"}
+            return _council_log.record_decision(sid, decision)
+
+        # ── the lanes other operators work in ──────────────────────────────────
+        #
+        # Kiro, aider and Claude each write in their own worktree. `nova crew`
+        # could see all three from a terminal; the Cathedral could not see any
+        # of them. Read-only here — nothing in this GUI merges a branch.
+        if path == "/api/crew/lanes":
+            if _crew is None:
+                return {"lanes": []}
+            root = Path(__file__).resolve().parents[3]
+            prot = _crew.protected_names(
+                root / "Cathedral" / "nova" / "daemon" / "nova_cathedral_daemon.py")
+            out = []
+            for lane in _crew.lanes(root):
+                row = {"name": lane.name, "branch": lane.branch,
+                       "path": str(lane.path), "primary": lane.is_primary,
+                       "dirty": lane.dirty, "ahead": lane.ahead,
+                       "last_commit": lane.last_commit,
+                       "files": [], "protected": []}
+                if not lane.is_primary:
+                    d = _crew.lane_diff(lane, protected=prot)
+                    row["files"] = d.files
+                    row["protected"] = d.protected
+                out.append(row)
+            return {"lanes": out}
+
+        # ── what the seats built, unreviewed and unexecuted ────────────────────
+        if path == "/api/playground/sessions":
+            if _playground is None:
+                return {"sessions": []}
+            try:
+                return {"sessions": _playground.sessions()}
+            except Exception as e:                     # noqa: BLE001
+                return {"sessions": [], "error": str(e)}
 
         # ── the Mythos, read beside the entities it describes ──────────────────
         #
