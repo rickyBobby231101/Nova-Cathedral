@@ -1069,6 +1069,32 @@
           <div id="eyemoeba-dream-status" style="font-size:10px;color:var(--text-dim);margin:2px 0 4px"></div>
           <div id="eyemoeba-dreams-list" style="font-size:12px;line-height:1.6"></div>
         </div>
+
+        <!-- The Mythos, beside the entity it describes. Quoted verbatim from
+             ~/Mythos/chapters — never summarised. The Chapel already knows
+             each entity's measured stage; this is the prose that says who
+             they are, which nothing rendered could reach until now. -->
+        <div id="mythos-panel" style="display:none;margin-top:12px">
+          <div class="e-label" style="display:flex;align-items:center;gap:8px">
+            <span id="mythos-label">IN THE MYTHOS</span>
+            <span id="mythos-count" style="color:var(--text-dim);font-weight:normal"></span>
+            <span style="margin-left:auto;font-size:10px;color:var(--text-dim)"
+                  id="mythos-source">~/Mythos/chapters</span>
+          </div>
+          <div style="font-size:10px;color:var(--text-dim);margin:2px 0 6px">
+            The Observer's own words, quoted. Click a chapter name to read it whole.
+          </div>
+          <div id="mythos-passages" style="font-size:12px;line-height:1.7"></div>
+          <div id="mythos-reader" style="display:none;margin-top:10px;padding:10px;
+               border-left:2px solid var(--purple);max-height:420px;overflow:auto">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+              <span id="mythos-reader-title" style="color:var(--purple);font-size:11px"></span>
+              <button style="margin-left:auto;font-size:10px;padding:2px 8px"
+                      onclick="closeMythosChapter()">CLOSE</button>
+            </div>
+            <div id="mythos-reader-text" style="white-space:pre-wrap;line-height:1.75"></div>
+          </div>
+        </div>
       </div>
 
       <div class="card">
@@ -2056,6 +2082,51 @@ function selectEntity(key, cardEl) {
   } else {
     panel.style.display = 'none';
   }
+  loadMythosFor(key);
+}
+
+// ── the Mythos, read in the Chapel ──────────────────────────────────────────
+
+async function loadMythosFor(key) {
+  const panel = document.getElementById('mythos-panel');
+  const list  = document.getElementById('mythos-passages');
+  closeMythosChapter();
+  const data = await apiCall('/api/mythos/entity?name=' + encodeURIComponent(key));
+  if (!data || !data.passages || data.passages.length === 0) {
+    // Silent for an entity with no prose yet — Jorlaan and the Weaver are
+    // named in the Accord but do not appear in the chapters. An empty panel
+    // saying "nothing" on four of eight entities is noise, not information.
+    panel.style.display = 'none';
+    return;
+  }
+  panel.style.display = 'block';
+  document.getElementById('mythos-label').textContent =
+    key.toUpperCase() + ' IN THE MYTHOS';
+  document.getElementById('mythos-count').textContent =
+    data.passages.length + ' passage' + (data.passages.length === 1 ? '' : 's');
+  list.innerHTML = data.passages.map(p =>
+    `<div style="margin:8px 0;padding:8px;border-left:2px solid var(--purple)">` +
+    `<div style="font-size:10px;color:var(--text-dim);margin-bottom:4px;cursor:pointer"` +
+    ` onclick="openMythosChapter('${p.chapter}')">` +
+    `${escHtml(p.title)} · ¶${p.index}</div>` +
+    `<div>${escHtml(p.text)}</div></div>`
+  ).join('');
+}
+
+async function openMythosChapter(slug) {
+  const box = document.getElementById('mythos-reader');
+  const d = await apiCall('/api/mythos/chapter?slug=' + encodeURIComponent(slug));
+  if (!d || d.error) return;
+  document.getElementById('mythos-reader-title').textContent = d.title +
+    '  ·  ' + d.words + ' words';
+  document.getElementById('mythos-reader-text').textContent = d.text;
+  box.style.display = 'block';
+  box.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+}
+
+function closeMythosChapter() {
+  const box = document.getElementById('mythos-reader');
+  if (box) box.style.display = 'none';
 }
 
 async function loadEyemoebaInsights() {

@@ -10,6 +10,12 @@ gi.require_version('Gtk', '3.0')
 gi.require_version('WebKit2', '4.1')
 from gi.repository import Gtk, WebKit2, GLib
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "modules"))
+try:
+    import mythos as _mythos
+except Exception:                                    # noqa: BLE001
+    _mythos = None                                   # the Chapel degrades, the GUI lives
+
 HOME          = Path.home()
 CATHEDRAL     = HOME / "cathedral"
 GUI_PORT      = 8892
@@ -505,6 +511,43 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/eyemoeba/motifs":
             result = _daemon_call("eyemoeba_motifs", timeout=5.0, n=20)
             return result or {"motifs": []}
+
+        # ── the Mythos, read beside the entities it describes ──────────────────
+        #
+        # The Chapel could show Tillagon's measured activity stage and not one
+        # word of "He did not question. He did not doubt. He simply was." The
+        # prose lives in a separate repository (~/Mythos, recovered
+        # 2026-09-05) that nothing rendered could reach. These read it.
+        #
+        # Quoted verbatim, never summarised: canon marks the symbolic layer
+        # interpretive, and a generated gloss shown beside real prose is the
+        # impersonation 01_MYTHOS_CANON.md forbids.
+        if path == "/api/mythos":
+            if _mythos is None:
+                return {"available": False, "why": "mythos module not loaded",
+                        "chapters": [], "counts": {}}
+            ok, why = _mythos.available()
+            return {"available": ok, "why": why,
+                    "chapters": [{"slug": c.slug, "title": c.title,
+                                  "words": c.words, "order": c.order}
+                                 for c in _mythos.chapters()],
+                    "counts": _mythos.counts() if ok else {}}
+
+        if path == "/api/mythos/entity":
+            if _mythos is None:
+                return {"passages": []}
+            name = qs.get("name", [""])[0] or bd.get("name", "")
+            ps = _mythos.passages_for(name)
+            return {"entity": name, "count": len(ps),
+                    "passages": [{"chapter": x.chapter_slug,
+                                  "title": x.chapter_title,
+                                  "index": x.index, "text": x.text,
+                                  "names": x.names} for x in ps]}
+
+        if path == "/api/mythos/chapter":
+            if _mythos is None:
+                return {"error": "mythos module not loaded"}
+            return _mythos.chapter_text(qs.get("slug", [""])[0])
 
         # ── eyemoeba insights (synthesized cross-domain connections) ────────────
         if path == "/api/eyemoeba/insights":
