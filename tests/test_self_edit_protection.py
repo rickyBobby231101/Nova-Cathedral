@@ -26,7 +26,9 @@ class TestProtectedSet:
         **The trust boundary** (2026-09-07) — the guards that check the loop.
         Until then evolution_engine.py was reachable, which meant Nova could
         delete the check added the day before to stop her applying her own
-        declines as edits.
+        declines as edits. patch.py joined it on 2026-09-09: it defines what
+        a self-edit may be, so leaving it editable would have let the loop
+        raise its own ceilings.
 
         Pinned as an exact set on purpose: something quietly *leaving* this
         list is the failure worth catching, and a subset assertion would not.
@@ -42,6 +44,7 @@ class TestProtectedSet:
             "echo.py",
             "code_sandbox.py",
             "playground.py",
+            "patch.py",
         }
 
     def test_every_entry_explains_itself(self):

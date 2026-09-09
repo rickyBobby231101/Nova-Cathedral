@@ -102,6 +102,10 @@ _SELF_EDIT_PROTECTED = {
         "it is the containment for what the Council builds: no execution, no "
         "path traversal, no merging between seats. A sandbox that can rewrite "
         "its own walls is not one",
+    "patch.py":
+        "it defines what a self-edit is allowed to be — unique anchors, an "
+        "edit ceiling, a shrink cap. A validator that the thing it validates "
+        "can rewrite is decoration",
 }
 
 # Deliberately independent of nova_self_builder / any optional module below —
@@ -243,6 +247,11 @@ def _join_clauses(parts: list) -> str:
 # nobody noticed for weeks.
 import observer as _observer
 import echo as _echo
+# Imported hard, like the two above. If the patch validator cannot be
+# imported the self-edit path must fail loudly — a self-edit loop that
+# silently reverts to accepting free prose when its validator is missing
+# is worse than one that stops.
+import patch as _patch
 
 # ── optional modules ──────────────────────────────────────────────────────────
 
@@ -3710,8 +3719,17 @@ class NovaConsciousness:
             logging.error(f"Dead-end question generation error: {e}")
 
     async def _self_evolve_file(self, path: str, intent: str) -> dict:
-        """Read a source file, ask the LLM for a complete improved version, write it.
-        Shared by the self_evolve socket command and autonomous self-improvement."""
+        """Read a source file, ask the LLM for a typed patch, apply it, write it.
+        Shared by the self_evolve socket command and autonomous self-improvement.
+
+        The model is asked for a patch object, not a file. Before 2026-09-09
+        it was asked to "write the complete improved file" and whatever came
+        back was written once it cleared two heuristics about a blob of prose
+        — length, and at least half the original line count. Neither can tell
+        a targeted fix from a rewrite, so blueprint/04's "no chaos rewrites"
+        rule was a request the model policed itself on. Now it is a check:
+        see modules/patch.py, and the rejection reasons it raises.
+        """
         # The guard goes first, deliberately: protection must not be
         # contingent on an optional module importing. A self-edit that broke
         # nova_self_builder shouldn't also change the answer for the list that
@@ -3726,42 +3744,54 @@ class NovaConsciousness:
         src = await asyncio.to_thread(_builder.read_source, path)
         if "error" in src:
             return src
+        original = src["content"]
 
-        evolve_prompt = (
-            f"You are Nova, modifying your own source code.\n\n"
-            f"File: {path}\n"
-            f"Intent: {intent}\n\n"
-            f"Current code:\n```python\n{src['content'][:8000]}\n```\n\n"
-            f"Write the complete improved file. Follow the blueprint rule: "
-            f"no chaos rewrites — targeted, controlled changes only. "
-            f"Preserve all existing functionality. Output ONLY the complete Python file."
-        )
-        result = await self._ollama_chat(
-            [{"role": "user", "content": evolve_prompt}], timeout=300
-        )
-        if "error" in result:
-            return result
-
-        new_content = await asyncio.to_thread(_extract_code, result["response"])
-        if len(new_content) < 100:
-            return {"error": "Generated content too short — aborting self-modify"}
-
-        orig_lines = len(src["content"].splitlines())
-        new_lines  = len(new_content.splitlines())
-        if orig_lines > 20 and new_lines < orig_lines * 0.5:
-            return {"error": f"Generated content suspiciously short "
-                              f"({new_lines} lines vs {orig_lines} original — "
-                              f"likely a truncated response) — aborting self-modify"}
+        # One retry, with the rejection reason fed back. A malformed patch is
+        # usually a formatting miss the model can fix when told exactly what
+        # was wrong — and it is the cheapest possible repair, one extra call
+        # against a file already read. Two retries is a loop begging a 3B
+        # model to do something it cannot do; the refusal is the answer then.
+        messages = [{"role": "user",
+                     "content": _patch.prompt_for(path, original, intent)}]
+        last_error = ""
+        for attempt in (1, 2):
+            result = await self._ollama_chat(messages, timeout=300)
+            if "error" in result:
+                return result
+            try:
+                proposed = _patch.parse(result["response"], intent=intent)
+                new_content = _patch.apply(original, proposed)
+                break
+            except _patch.PatchError as e:
+                last_error = str(e)
+                logging.info(f"Self-evolve patch rejected (attempt {attempt}): {e}")
+                if attempt == 2:
+                    # A rejected patch is a real outcome, not a silent no-op:
+                    # the file is untouched and the Observer is told why.
+                    self._note_error("self_evolve", RuntimeError(last_error))
+                    return {"ok": False, "path": path, "intent": intent,
+                            "error": f"patch rejected — {last_error}",
+                            "rejected": True}
+                messages += [
+                    {"role": "assistant", "content": result["response"]},
+                    {"role": "user",
+                     "content": f"That patch was rejected: {last_error}\n\n"
+                                f"Reply with one corrected JSON object in the "
+                                f"same shape. Copy `find` exactly from the code "
+                                f"you were shown."},
+                ]
 
         write_result = await asyncio.to_thread(
             _builder.write_source, path, new_content
         )
         if write_result.get("ok"):
-            logging.info(f"Self-evolved: {path}")
+            logging.info(f"Self-evolved: {path} ({len(proposed)} edits)")
             self._log_resonance_event("self_evolved", entity="nova",
                                       delta=0.08, description=f"Evolved: {path}")
             _mark_pending_verify(write_result["path"], write_result["backup"])
-        return {**write_result, "intent": intent, "lines": len(new_content.splitlines())}
+        return {**write_result, "intent": intent,
+                "lines": len(new_content.splitlines()),
+                "edits": len(proposed), "diff": _patch.describe(proposed)}
 
     async def _retry_past_refusal(self, goal_text: str, context: str):
         """Re-ask a refused question plainly. Returns (text, how) or (None, None).
