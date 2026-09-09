@@ -38,11 +38,47 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 
-# Seat names as providers.get() knows them.
+# Seat names as providers.get() knows them, with an optional pinned model.
 FRAMER = "ollama:deepseek"
-DRAFTERS = ("ollama", "ollama:gemma", "ollama:llama")
-SYNTHESISER = "ollama"
+
+# gemini drafts. Three small local models produce three variations on one
+# answer; the useful disagreement needs a voice that is not a 3-4b quantised
+# model on a CPU. It is pinned to flash-lite deliberately: measured 2026-09-08,
+# flash-lite answered in 2.9s where the default `gemini-flash-latest` alias —
+# which now resolves to the thinking model gemini-3.8-flash — took 108s and
+# twice blew a 180s timeout outright. flash-lite also draws on its own 20/day
+# bucket, so drafting here does not spend the budget the reviewer seat uses.
+#
+# qwen3:4b is NOT a drafter any more. Measured on this box: it timed out at
+# 900s as a drafter and again at 900s as the synthesiser in the same run,
+# costing 1800 of that run's 2603 seconds and leaving two good drafts with
+# nothing to combine them. gemma3:4b took 420.9s and llama3.2:3b 180.4s in the
+# same conditions, so this is qwen specifically, not 4b models in general.
+DRAFTERS = (
+    ("gemini", "gemini-flash-lite-latest"),
+    ("ollama:gemma", None),
+    ("ollama:llama", None),
+)
+
+# The synthesiser reads every draft, so it is the stage least able to afford a
+# weak or absent seat — a failed synthesis drops the run back to one draft and
+# throws the others away, which is exactly what happened on 2026-09-08. gemini
+# first for that reason; llama second because it is the fastest local seat that
+# finishes, not because it is the best.
+SYNTHESISERS = (
+    ("gemini", "gemini-flash-lite-latest"),
+    ("ollama:llama", None),
+)
+
 REVIEWER = "gemini"
+
+# Seats that leave the machine. `--local` drops them, and the Observer's rule
+# stands regardless: nothing here is reachable from an unattended daemon loop.
+CLOUD_SEATS = {"gemini", "claude", "openai"}
+
+
+def _local_only(seats):
+    return tuple(x for x in seats if x[0] not in CLOUD_SEATS)
 
 # A timeout that fires mid-generation wastes the entire model load, so this is
 # set from measurement rather than taste. First live run, 2026-09-08, at 420s:
@@ -153,7 +189,8 @@ def review_prompt(task: str, answer: str) -> str:
 # ── the pipeline ────────────────────────────────────────────────────────────
 
 def run(task: str, providers, review: bool = False,
-        on_stage=None, timeout: float = STAGE_TIMEOUT) -> Run:
+        on_stage=None, timeout: float = STAGE_TIMEOUT,
+        local_only: bool = False) -> Run:
     """Run the pipeline. `providers` is the providers package, injected so the
     whole thing can be tested against a fake without a model on the machine.
 
@@ -162,12 +199,12 @@ def run(task: str, providers, review: bool = False,
     """
     r = Run(task=task)
 
-    def call(stage: str, seat: str, prompt: str) -> StageResult:
+    def call(stage: str, seat: str, prompt: str, model=None) -> StageResult:
         if on_stage:
             on_stage(stage, seat, "start")
         t0 = time.time()
         try:
-            got = providers.ask(seat, prompt, timeout=timeout)
+            got = providers.ask(seat, prompt, timeout=timeout, model=model)
         except Exception as e:                              # noqa: BLE001
             got = {"error": f"{seat} raised: {e}"}
         if "error" in got:
@@ -190,8 +227,9 @@ def run(task: str, providers, review: bool = False,
     frame_text = framed.text if framed.ok else "(no framing available)"
 
     # DRAFT
-    for seat in DRAFTERS:
-        call("draft", seat, draft_prompt(task, frame_text))
+    drafters = _local_only(DRAFTERS) if local_only else DRAFTERS
+    for seat, model in drafters:
+        call("draft", seat, draft_prompt(task, frame_text), model)
 
     good = r.drafts
     if not good:
@@ -206,11 +244,23 @@ def run(task: str, providers, review: bool = False,
         r.stages.append(StageResult("synthesize", good[0].seat, True,
                                     text=good[0].text, model=good[0].model))
     else:
-        syn = call("synthesize", SYNTHESISER,
-                   synthesis_prompt(task, frame_text, good))
-        r.answer = syn.text if syn.ok else good[0].text
+        # Try each synthesiser in turn. A failed synthesis throws away every
+        # draft but one — measured 2026-09-08, when qwen timed out here and a
+        # run with two good drafts returned a single unsynthesised answer. One
+        # fallback is worth the extra model load; the drafts are already paid
+        # for and losing them is the expensive outcome.
+        prompt = synthesis_prompt(task, frame_text, good)
+        candidates = _local_only(SYNTHESISERS) if local_only else SYNTHESISERS
+        r.answer = ""
+        for seat, model in candidates:
+            syn = call("synthesize", seat, prompt, model)
+            if syn.ok:
+                r.answer = syn.text
+                break
+        if not r.answer:
+            r.answer = good[0].text
 
-    if review and r.answer:
+    if review and r.answer and not local_only:
         call("review", REVIEWER, review_prompt(task, r.answer))
     return r
 

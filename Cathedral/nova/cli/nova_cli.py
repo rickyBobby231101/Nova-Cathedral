@@ -344,7 +344,8 @@ def cmd_ensemble(args) -> int:
         else:
             print(f" {'✓' if state == 'ok' else '✗'}", flush=True)
 
-    r = ensemble.run(args.task, providers, review=args.review, on_stage=on_stage)
+    r = ensemble.run(args.task, providers, review=args.review,
+                     on_stage=on_stage, local_only=args.local)
 
     if not r.answer:
         print("\nNo seat produced a draft.", file=sys.stderr)
@@ -370,7 +371,9 @@ def cmd_ensemble(args) -> int:
         for d in r.drafts:
             print(f"\n--- draft · {d.seat} ({d.model}) ---\n{d.text}")
     else:
-        print(f"\n  {len(r.drafts)} of {len(ensemble.DRAFTERS)} drafters answered "
+        n = len(ensemble._local_only(ensemble.DRAFTERS) if args.local
+                else ensemble.DRAFTERS)
+        print(f"\n  {len(r.drafts)} of {n} drafters answered "
               f"· {r.elapsed:.0f}s · --verbose for stages")
     return 0
 
@@ -514,6 +517,8 @@ def main() -> int:
 
     en = sub.add_parser("ensemble", help="the seats as a pipeline, not a poll")
     en.add_argument("task")
+    en.add_argument("--local", action="store_true",
+                    help="local seats only — free and offline, but measurably weaker")
     en.add_argument("--review", action="store_true",
                     help="add one outside review pass (spends a gemini request)")
     en.add_argument("--verbose", action="store_true",

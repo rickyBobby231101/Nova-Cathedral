@@ -32,9 +32,11 @@ class FakeProviders:
         self.errors = set(errors)
         self.raises = set(raises)
         self.seen = []                    # (seat, prompt)
+        self.models = []                  # (seat, pinned model)
 
-    def ask(self, seat, prompt, timeout=None, **kw):
+    def ask(self, seat, prompt, timeout=None, model=None, **kw):
         self.seen.append((seat, prompt))
+        self.models.append((seat, model))
         if seat in self.raises:
             raise RuntimeError("seat exploded")
         if seat in self.errors:
@@ -57,11 +59,55 @@ def test_every_stage_runs_in_order():
     assert r.answer
 
 
-def test_the_drafters_are_the_three_lineages():
+def test_every_drafter_is_asked():
     p = FakeProviders()
     ensemble.run("t", p)
-    drafted = [s for s, _ in p.seen if s in ensemble.DRAFTERS]
-    assert set(drafted) == set(ensemble.DRAFTERS)
+    drafted = {s for s, _ in p.seen}
+    for seat, _ in ensemble.DRAFTERS:
+        assert seat in drafted
+
+
+class TestTheSeatRoster:
+    """Who drafts, and who does not, is set by measurement on this box."""
+
+    def test_gemini_drafts(self):
+        """Three small local models produce three variations on one answer.
+        The useful disagreement needs a voice that is not a 3-4b on a CPU."""
+        assert "gemini" in [s for s, _ in ensemble.DRAFTERS]
+
+    def test_gemini_is_pinned_to_flash_lite(self):
+        """The default `gemini-flash-latest` alias now resolves to a thinking
+        model: 108s where flash-lite took 2.9s, and two blown timeouts."""
+        pins = dict(ensemble.DRAFTERS)
+        assert pins["gemini"] == "gemini-flash-lite-latest"
+        p = FakeProviders()
+        ensemble.run("t", p)
+        assert ("gemini", "gemini-flash-lite-latest") in p.models
+
+    def test_qwen_does_not_draft_or_synthesise(self):
+        """Measured: timed out at 900s as a drafter AND at 900s as the
+        synthesiser in one run, costing 1800 of 2603 seconds and leaving two
+        good drafts with nothing to combine them. gemma took 421s and llama
+        180s in the same run, so this is qwen, not 4b models generally."""
+        assert "ollama" not in [s for s, _ in ensemble.DRAFTERS]
+        assert "ollama" not in [s for s, _ in ensemble.SYNTHESISERS]
+
+    def test_local_only_drops_every_cloud_seat(self):
+        p = FakeProviders()
+        ensemble.run("t", p, local_only=True)
+        for seat, _ in p.seen:
+            assert seat not in ensemble.CLOUD_SEATS
+
+    def test_local_only_still_produces_an_answer(self):
+        r = ensemble.run("t", FakeProviders(), local_only=True)
+        assert r.answer and len(r.drafts) >= 1
+
+    def test_local_only_never_reviews_even_when_asked(self):
+        """--review names a cloud seat. Local-only must mean local-only."""
+        p = FakeProviders()
+        r = ensemble.run("t", p, review=True, local_only=True)
+        assert r.of("review") is None
+        assert "gemini" not in [s for s, _ in p.seen]
 
 
 class TestTheArrows:
@@ -79,13 +125,15 @@ class TestTheArrows:
                            "ollama:llama": "LLAMA-DRAFT",
                            "ollama": "QWEN-DRAFT"})
         ensemble.run("t", p)
-        syn = [pr for s, pr in p.seen if s == ensemble.SYNTHESISER][-1]
+        first_syn = ensemble.SYNTHESISERS[0][0]
+        syn = [pr for s, pr in p.seen if s == first_syn][-1]
         assert "GEMMA-DRAFT" in syn and "LLAMA-DRAFT" in syn
 
     def test_the_reviewer_sees_the_synthesis(self):
-        p = FakeProviders({ensemble.SYNTHESISER: "THE-SYNTHESIS"})
-        ensemble.run("t", p, review=True)
-        assert "THE-SYNTHESIS" in p.prompt_to(ensemble.REVIEWER)
+        p = FakeProviders({ensemble.SYNTHESISERS[0][0]: "THE-SYNTHESIS"})
+        r = ensemble.run("t", p, review=True)
+        rev = [pr for s, pr in p.seen if s == ensemble.REVIEWER][-1]
+        assert "THE-SYNTHESIS" in rev
 
     def test_the_framer_is_told_not_to_answer_yet(self):
         p = FakeProviders()
@@ -130,7 +178,7 @@ class TestADeadSeatCostsOneSeat:
         assert "no framing available" in p.prompt_to("ollama:gemma")
 
     def test_no_drafts_means_no_answer_rather_than_a_fake_one(self):
-        p = FakeProviders(errors=list(ensemble.DRAFTERS))
+        p = FakeProviders(errors=[x[0] for x in ensemble.DRAFTERS])
         r = ensemble.run("t", p)
         assert r.answer == ""
 
@@ -140,8 +188,18 @@ class TestADeadSeatCostsOneSeat:
         r = ensemble.run("t", p)
         assert len(r.drafts) == 2
 
-    def test_a_failed_synthesis_falls_back_to_a_real_draft(self):
-        p = FakeProviders({"ollama:gemma": "GOOD"}, errors=[ensemble.SYNTHESISER])
+    def test_every_synthesiser_is_tried_before_giving_up(self):
+        """A failed synthesis throws away every draft but one. Measured
+        2026-09-08: qwen timed out here and a run holding two good drafts
+        returned a single unsynthesised answer."""
+        p = FakeProviders({ensemble.SYNTHESISERS[1][0]: "SECOND-CHOICE-WORKED"},
+                          errors=[ensemble.SYNTHESISERS[0][0]])
+        r = ensemble.run("t", p)
+        assert r.answer == "SECOND-CHOICE-WORKED"
+
+    def test_all_synthesisers_failing_falls_back_to_a_real_draft(self):
+        p = FakeProviders({"ollama:gemma": "GOOD"},
+                          errors=[x[0] for x in ensemble.SYNTHESISERS])
         r = ensemble.run("t", p)
         assert r.answer != ""
 
@@ -150,18 +208,19 @@ class TestItDoesNotWasteAModelLoad:
     def test_one_surviving_draft_is_not_re_synthesised(self):
         """Each stage costs a model load on a box where one model fits.
         Rewording a lone draft buys nothing and can only lose something."""
-        p = FakeProviders({"ollama:llama": "THE-ONLY-DRAFT"},
-                          errors=["ollama:gemma", "ollama"])
+        others = [x[0] for x in ensemble.DRAFTERS if x[0] != "ollama:llama"]
+        p = FakeProviders({"ollama:llama": "THE-ONLY-DRAFT"}, errors=others)
         r = ensemble.run("t", p)
         assert r.answer == "THE-ONLY-DRAFT"
-        assert p.seen.count((ensemble.SYNTHESISER, p.prompt_to(ensemble.SYNTHESISER))) <= 1
+        assert not any(s == "synthesize" for s in [x.stage for x in r.stages
+                                                   if x.stage == "synthesize" and not x.ok])
 
     def test_review_is_off_unless_asked(self):
-        """It spends one of gemini's 20 daily requests."""
-        p = FakeProviders()
-        r = ensemble.run("t", p)
+        """It spends an extra request. gemini now drafts, so the check is that
+        no review *stage* ran — not that the seat was never called."""
+        r = ensemble.run("t", FakeProviders())
         assert r.of("review") is None
-        assert ensemble.REVIEWER not in [s for s, _ in p.seen]
+        assert not [x for x in r.stages if x.stage == "review"]
 
 
 class TestProgressAndReporting:
