@@ -2573,7 +2573,13 @@ class NovaConsciousness:
             )
             return cur.lastrowid
 
-    CANON_DOMAIN = "mythos"
+    # Its own petal, not "mythos". The Weaver matches nodes by label and the
+    # canon shares the `chazel` source with hand-declared knowledge documents,
+    # so a document named to prettify into "The Flow" could reach the canon
+    # section of that name — harmless while the Weaver only wrote metadata,
+    # destructive the moment it refreshes content. A distinct domain makes
+    # canon nodes unmistakable, and reads better in the Rose Window besides.
+    CANON_DOMAIN = "canon"
 
     def _canon_path(self) -> Path:
         """The canon file, from the repo tree or the runtime mirror.

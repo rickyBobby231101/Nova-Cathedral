@@ -292,20 +292,89 @@ class TestHandPlacedDocuments:
         con.close()
         assert (source, prov, conf) == ("chazel", "observer", 1.0)
 
-    def test_reclassifying_never_rewrites_content(self, graph):
-        """A re-read is not a correction, and the document is the Observer's,
-        not the code's. Metadata only."""
+    def test_revising_an_authored_document_refreshes_its_node(self, graph):
+        """Changed rule, 2026-09-09, on the Observer's instruction.
+
+        This test previously asserted the opposite — that a re-read never
+        rewrites content. The rule was right about append-only files and
+        wrong about the ones a person revises: the document recording how
+        ingest works sat in the graph for eight days asserting the Scribe did
+        not exist, at the highest confidence in the graph, because nothing
+        propagated the edit. A copy that disagrees with its source is not
+        history, it is a stale cache.
+        """
         db, kdir = graph
         doc = kdir / "mine.md"
         doc.write_text("# Mine\n\nThe original words.")
         weaver.weave(db_path=db, knowledge_dir=kdir)
         doc.write_text("---\nsource: chazel\n---\n\n# Mine\n\nRewritten words.")
-        weaver.weave(db_path=db, knowledge_dir=kdir)
+        s = weaver.weave(db_path=db, knowledge_dir=kdir)
+        assert s["refreshed"] == 1
         con = sqlite3.connect(db)
         content = con.execute("SELECT content FROM knowledge_nodes").fetchone()[0]
         con.close()
-        assert "The original words." in content
-        assert "Rewritten words." not in content
+        assert "Rewritten words." in content
+
+    def test_an_appended_document_is_never_refreshed(self, graph):
+        """The restriction that makes the rule safe.
+
+        A deduped node holds only the entries that were not already stored
+        elsewhere, so its content differs from the file body *by design*.
+        Refreshing it against the whole file would re-import every duplicate
+        the dedupe had just removed — the rule "refresh whatever changed"
+        would quietly undo the guard next to it.
+        """
+        db, kdir = graph
+        _store(db, "Entry one.", label="N0")
+        _doc(kdir, "mixed", "Entry one.", "A new note.")
+        weaver.weave(db_path=db, knowledge_dir=kdir)
+        con = sqlite3.connect(db)
+        before = con.execute(
+            "SELECT content FROM knowledge_nodes WHERE source='weaver'").fetchone()[0]
+        con.close()
+        assert "Entry one." not in before
+
+        _doc(kdir, "mixed", "Entry one.", "A new note.", "A third note.")
+        s = weaver.weave(db_path=db, knowledge_dir=kdir)
+        assert s["refreshed"] == 0
+        con = sqlite3.connect(db)
+        after = con.execute(
+            "SELECT content FROM knowledge_nodes WHERE source='weaver'").fetchone()[0]
+        con.close()
+        assert after == before
+        assert "Entry one." not in after, (
+            "refreshing an appended doc would put back the duplicate the "
+            "dedupe removed"
+        )
+
+    def test_the_canon_is_never_touched_by_the_weaver(self, graph):
+        """Canon nodes come from blueprint/01_MYTHOS_CANON.md, not from this
+        directory, and they share the `chazel` source with hand-declared
+        documents. Without their own petal a file named to prettify into
+        "The Flow" could overwrite the canon section of that name — harmless
+        while this only wrote metadata, destructive once it writes content.
+        """
+        db, kdir = graph
+        con = sqlite3.connect(db)
+        con.execute("INSERT INTO knowledge_nodes (domain,label,content,source,"
+                    "weight,created,provenance,confidence,validated,"
+                    "validation_method) VALUES (?,?,?,?,1.0,'2026-01-01',"
+                    "'observer',1.0,0,'')",
+                    (weaver.CANON_DOMAIN, "The Flow",
+                     "The underlying field of existence.", "chazel"))
+        con.commit()
+        con.close()
+
+        (kdir / "The Flow.md").write_text(
+            "---\nsource: chazel\n---\n\nSomething else entirely.")
+        weaver.weave(db_path=db, knowledge_dir=kdir)
+
+        con = sqlite3.connect(db)
+        content = con.execute(
+            "SELECT content FROM knowledge_nodes WHERE domain=?",
+            (weaver.CANON_DOMAIN,)).fetchone()[0]
+        con.close()
+        assert content == "The underlying field of existence."
 
     def test_an_unchanged_corpus_writes_nothing(self, graph):
         """The Weaver runs every third evolution cycle; it must stay free

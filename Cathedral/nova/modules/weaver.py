@@ -34,6 +34,11 @@ HOME = Path.home()
 KNOWLEDGE_DIR = HOME / "cathedral" / "knowledge"
 DB_PATH = HOME / "cathedral" / "memory" / "consciousness.db"
 
+# The canon's own petal. Nodes there are imported from
+# blueprint/01_MYTHOS_CANON.md by the daemon, never from this
+# directory — the Weaver reads them only to stay out of their way.
+CANON_DOMAIN = "canon"
+
 # Domain petals: first matching bucket wins on score. Keep the list short —
 # each domain is a petal in the rose window, and 24 is the geometric maximum.
 DOMAIN_KEYWORDS = {
@@ -179,10 +184,32 @@ def _reclassify(con, label: str, declared: str) -> int:
     prov = provenance.classify(declared)
     cur = con.execute(
         "UPDATE knowledge_nodes SET source=?, provenance=?, confidence=?, "
-        "validation_method=? WHERE label=? AND source IS NOT ?",
+        "validation_method=? WHERE label=? AND source IS NOT ? "
+        "AND domain IS NOT ?",
         (declared, prov, provenance.confidence_for(prov),
          f"reclassified from the document's declared source: {declared}",
-         label, declared))
+         label, declared, CANON_DOMAIN))
+    return cur.rowcount
+
+
+def _refresh(con, label: str, body: str) -> int:
+    """Bring a node back in line with the document it was read from.
+
+    Only ever called for a document a person authored — see the caller. An
+    append-only file is not revised in place: new material arrives as new
+    entries, which is a different operation, and comparing a deduped node
+    against the whole file body would re-import every duplicate the dedupe
+    had just removed. That is the trap this restriction exists to avoid, and
+    it is why "refresh whatever changed" is the wrong rule.
+
+    Guarded on the content actually differing, so an unchanged corpus writes
+    nothing. Never touches the canon's own petal.
+    """
+    cur = con.execute(
+        "UPDATE knowledge_nodes SET content=?, validation_method=? "
+        "WHERE label=? AND content IS NOT ? AND domain IS NOT ?",
+        (body, "content refreshed from the source document",
+         label, body, CANON_DOMAIN))
     return cur.rowcount
 
 
@@ -198,9 +225,14 @@ def weave(db_path=DB_PATH, knowledge_dir=KNOWLEDGE_DIR,
     # Not scoped to source='weaver' any more: a hand-placed doc is now stored
     # under its own source, and scoping the "already woven" check to `weaver`
     # would re-weave it on every run.
+    # Labels the Weaver manages. `chazel` is in the set because a document
+    # can declare itself his; CANON_DOMAIN is excluded because those nodes
+    # come from blueprint/01_MYTHOS_CANON.md, not from this directory, and
+    # nothing here may write to them.
     existing = {r[0] for r in con.execute(
         "SELECT label FROM knowledge_nodes WHERE source IN "
-        "('weaver', 'hand_placed', 'chazel')")}
+        "('weaver', 'hand_placed', 'chazel') AND domain IS NOT ?",
+        (CANON_DOMAIN,))}
 
     # What the graph already holds, so nothing is imported twice. Measured on
     # the live corpus 2026-09-09: 421 of 681 entries (62%) across 232 docs
@@ -208,7 +240,7 @@ def weave(db_path=DB_PATH, knowledge_dir=KNOWLEDGE_DIR,
     known = graph_fingerprints(con)
 
     woven, skipped, skipped_duplicate, entries_dropped = [], 0, 0, 0
-    reclassified = 0
+    reclassified = refreshed = 0
     for doc in docs:
         if doc.name.startswith("."):   # dotfiles = daemon naming bug, not docs
             continue
@@ -223,10 +255,21 @@ def weave(db_path=DB_PATH, knowledge_dir=KNOWLEDGE_DIR,
             # Metadata only: the source, its provenance and its confidence.
             # Content is never rewritten here, because a re-read is not a
             # correction and the document is the Observer's, not the code's.
-            declared = declared_source(
-                doc.read_text(encoding="utf-8", errors="replace"))
+            raw = doc.read_text(encoding="utf-8", errors="replace")
+            declared = declared_source(raw)
             if declared and not dry_run:
                 reclassified += _reclassify(con, label, declared)
+            # A document a person wrote can be revised, and the node is a copy
+            # of it — a copy that disagrees with its source is not history,
+            # it is a stale cache. That is not a hypothetical: the document
+            # recording how ingest works sat in the graph for eight days
+            # asserting that the Scribe did not exist, at the highest
+            # confidence in the graph, because nothing propagated the edit.
+            #
+            # Restricted to authored documents on purpose. See _refresh.
+            body = strip_frontmatter(raw).strip()
+            if body and not dry_run and (declared or written_by_hand(body)):
+                refreshed += _refresh(con, label, body)
             continue
         raw = doc.read_text(encoding="utf-8", errors="replace")
         text = strip_frontmatter(raw).strip()
@@ -270,6 +313,7 @@ def weave(db_path=DB_PATH, knowledge_dir=KNOWLEDGE_DIR,
         "skipped_duplicate": skipped_duplicate,
         "entries_dropped": entries_dropped,
         "reclassified": reclassified,
+        "refreshed": refreshed,
         "edges_added": 0, "edges_strengthened": 0,
         "domains": dict(Counter(d["domain"] for d in woven)),
         "sample": [(d["domain"], d["label"], d["weight"]) for d in woven[:15]],
@@ -279,7 +323,7 @@ def weave(db_path=DB_PATH, knowledge_dir=KNOWLEDGE_DIR,
         # A run that only reclassified still has a transaction to commit —
         # this is the early return, and it used to close the connection and
         # throw the update away.
-        if reclassified:
+        if reclassified or refreshed:
             con.commit()
         con.close()
         return summary
@@ -375,6 +419,9 @@ def main():
           f"{s['skipped']} already woven, "
           f"{s['skipped_duplicate']} already in the graph "
           f"({s['entries_dropped']} duplicate entries dropped)")
+    if s["reclassified"] or s["refreshed"]:
+        print(f"  {s['reclassified']} reclassified, {s['refreshed']} refreshed "
+              f"from their source documents")
     for dom, count in sorted(s["domains"].items(), key=lambda kv: -kv[1]):
         print(f"  {dom}: {count}")
     if args.dry_run:
