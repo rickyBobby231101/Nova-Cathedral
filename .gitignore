@@ -33,3 +33,9 @@ Cathedral/_archive/
 *.DS_Store
 .env
 *.env
+
+# Gemini CLI's own working files. CLAUDE.md is tracked because it documents
+# the architecture for anyone reading the repo; these are one operator's tool
+# config, and the Cathedral has four operators writing code in it.
+GEMINI.md
+.gemini/
