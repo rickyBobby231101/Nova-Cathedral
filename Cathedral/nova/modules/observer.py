@@ -91,15 +91,30 @@ def render_memories(memories) -> str:
 
 
 def render_knowledge(items) -> str:
-    """What Nova has learned autonomously. Empty string when she has learned
-    nothing yet — an empty 'Learned:' heading reads as a failure to the model
-    and invites it to apologise for having no knowledge."""
+    """What Nova has learned, each line saying what grounded it.
+
+    Empty string when she has learned nothing yet — an empty 'Learned:'
+    heading reads as a failure to the model and invites it to apologise for
+    having no knowledge.
+
+    The standing tag is the retrieval half of the provenance work of
+    2026-09-09. This is where the contamination loop closes: two of these
+    rows reach every prompt, and a claim Nova generated herself is
+    indistinguishable from one that was checked unless the line says so. It
+    is a phrase rather than a number because a small local model can act on
+    "your own earlier output, unverified" and will ignore "confidence: 0.30".
+    Rows without the field still render — the field arrived after the rows
+    did, and a prompt that crashes on old data is worse than one that omits
+    a tag.
+    """
     if not items:
         return ""
-    lines = "\n".join(
-        f"  [{k['topic'][:20]}] {k['content'][:100]}" for k in items
-    )
-    return f"\nLearned:\n{lines}\n"
+    lines = []
+    for k in items:
+        standing = k.get("standing", "")
+        tag = f" ({standing})" if standing else ""
+        lines.append(f"  [{k['topic'][:20]}]{tag} {k['content'][:100]}")
+    return "\nLearned:\n" + "\n".join(lines) + "\n"
 
 
 def render_insight(insight: str = "") -> str:

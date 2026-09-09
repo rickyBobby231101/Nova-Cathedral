@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""
+Where a claim came from, and what it is therefore allowed to support.
+
+The loop this closes, named by an outside review on 2026-09-07: Nova
+generates a conclusion, stores it as knowledge, later retrieves it as
+context, and uses it to justify another self-modification. Weak inference
+becomes self-reinforcing, because the system treats its own prior output as
+evidence. Nothing in the schema could tell the difference — `knowledge_nodes`
+and `knowledge_base` both had a `source` column and nothing else: no
+confidence, no validation, and no rule that self-generated material may not
+validate more self-generated material.
+
+**Measured on the live graph, 2026-09-09** — this is not hypothetical, and
+it turned out to have a laundering step nobody had noticed:
+
+    autonomous   430    Nova's own research synthesis
+    weaver       233    ← all 233 are re-imports of those same syntheses
+    neuronode     70    a 4.8M-parameter model continuing her own prompts
+    eyemoeba      56    synthesis over the nodes above
+    herbal_corpus 43    genuinely external
+    chazel        15    the Observer
+
+The goal loop writes each research synthesis three times: to `knowledge_base`,
+to `~/cathedral/knowledge/<domain>.md`, and to `knowledge_nodes` as
+`autonomous`. The Weaver then reads that directory back in as `weaver` — a
+source name that reads like an external ingest. Checked row by row: **233 of
+233 weaver nodes contain content already stored under `autonomous`.** So the
+graph did not merely contain Nova's own output; it contained a second copy
+of it wearing a label that made it look corroborated.
+
+Five classes, ordered by what they are grounded in:
+
+  OBSERVER   Chazel said it. The only human authority in the system.
+  EXTERNAL   came from outside — a corpus, a fetched page, an import.
+  MEASURED   grounded in an artifact on this machine that can be re-checked:
+             a source file, a log, a database row. The prose is still
+             model-written; what makes it measured is that the thing it
+             describes is still there to check it against.
+  GENERATED  model output grounded in nothing re-checkable. `reflect`, which
+             researches by recalling past conversations, is the purest case:
+             its evidence is Nova's own earlier words.
+  DERIVED    synthesis over other stored claims. Never stronger than the
+             weakest thing it was built from.
+
+**The rule.** Only OBSERVER, EXTERNAL and MEASURED may validate anything.
+Generated material cannot validate generated material — that is the loop,
+stated as a predicate — and a synthesis cannot validate its own inputs.
+
+Unknown sources classify as GENERATED, deliberately. A new writer that
+forgets to declare itself gets the weakest treatment rather than the
+strongest; the opposite default would let anything launder itself into
+authority by using an unrecognised name, which is exactly what `weaver`
+did by accident.
+
+Pure and stdlib-only. No I/O, no db handle, no daemon state — the callers
+own the storage, this owns the judgment.
+
+**Inside the trust boundary** (`_SELF_EDIT_PROTECTED`): a system that can
+edit its own definition of what counts as evidence has no definition of
+evidence.
+"""
+
+# ── the classes ─────────────────────────────────────────────────────────────
+OBSERVER  = "observer"
+EXTERNAL  = "external"
+MEASURED  = "measured"
+GENERATED = "generated"
+DERIVED   = "derived"
+
+CLASSES = (OBSERVER, EXTERNAL, MEASURED, GENERATED, DERIVED)
+
+# What may support a claim. The whole point of the module is this set.
+VALIDATING = frozenset({OBSERVER, EXTERNAL, MEASURED})
+
+# What a claim of each class may be trusted to, absent validation. These are
+# ceilings, not scores: nothing here measures whether a particular claim is
+# true, only how much weight its origin can bear.
+CEILING = {
+    OBSERVER:  1.00,
+    EXTERNAL:  0.80,
+    MEASURED:  0.70,
+    DERIVED:   0.40,
+    GENERATED: 0.30,
+}
+
+# What validation by a qualifying source raises a claim to. Not 1.0: someone
+# checking a generated claim against a real document makes it well-supported,
+# not authoritative.
+VALIDATED_CONFIDENCE = 0.90
+
+# ── the source vocabularies, as they actually exist in the live database ────
+# Two stores with two vocabularies. knowledge_nodes names its writer;
+# knowledge_base names the *method* that produced the row, which is more
+# useful — the method is what says whether anything grounded it.
+SOURCE_CLASS = {
+    # knowledge_nodes — the graph
+    "chazel":         OBSERVER,
+    "herbal_corpus":  EXTERNAL,
+    "autonomous":     GENERATED,
+    "neuronode":      GENERATED,   # a 4.8M char-level model continuing her own text
+    "eyemoeba":       DERIVED,     # cross-domain motifs over the nodes above
+    "dream":          GENERATED,
+    "insight":        DERIVED,
+    "council":        DERIVED,     # a synthesis is an 8th claim, not agreement
+    # `weaver` is GENERATED, not EXTERNAL, and the distinction is the entire
+    # finding above: it reads ~/cathedral/knowledge/*.md, and that directory
+    # is written by the goal loop with Nova's own research. All 233 rows
+    # checked. If genuinely external documents are ever dropped there, they
+    # need their own source — re-import must not be able to promote a claim.
+    "weaver":         GENERATED,
+
+    # knowledge_base — the sidecar the Observer's prompt reads as "Learned:"
+    "chazel_taught":  OBSERVER,
+    "chazel_answered": OBSERVER,
+    "web_search":     EXTERNAL,
+    "file_read":      MEASURED,
+    "self_read":      MEASURED,
+    "code_library":   MEASURED,
+    "code_study":     MEASURED,
+    # `reflect` researches a question by recalling past conversations. Its
+    # evidence is Nova's own earlier output; it is the contamination loop
+    # with no external step at all.
+    "reflect":        GENERATED,
+}
+
+# Sources are also written as prefixes — the feed importer emits
+# "feed:browse.py", "feed:mythos_index.json". Longest prefix wins.
+PREFIX_CLASS = {
+    "feed:":   EXTERNAL,
+    "chazel":  OBSERVER,
+    "gemini:": EXTERNAL,
+    "claude:": EXTERNAL,
+    "gpt:":    EXTERNAL,
+}
+
+
+def classify(source: str) -> str:
+    """The provenance class of a source string.
+
+    Unknown sources are GENERATED. A writer that does not declare itself
+    should get the weakest treatment available, not the strongest — the
+    alternative lets anything launder itself into authority by picking an
+    unrecognised name.
+    """
+    s = (source or "").strip().lower()
+    if s in SOURCE_CLASS:
+        return SOURCE_CLASS[s]
+    for prefix in sorted(PREFIX_CLASS, key=len, reverse=True):
+        if s.startswith(prefix):
+            return PREFIX_CLASS[prefix]
+    return GENERATED
+
+
+def is_self_generated(source_or_class: str) -> bool:
+    """True when this is Nova talking to herself, under either spelling."""
+    cls = source_or_class if source_or_class in CLASSES else classify(source_or_class)
+    return cls in (GENERATED, DERIVED)
+
+
+def can_validate(source_or_class: str) -> bool:
+    """Whether material from here is allowed to support another claim."""
+    cls = source_or_class if source_or_class in CLASSES else classify(source_or_class)
+    return cls in VALIDATING
+
+
+def confidence_for(source_or_class: str, validated: bool = False) -> float:
+    """The confidence a claim from this source is stored at."""
+    cls = source_or_class if source_or_class in CLASSES else classify(source_or_class)
+    if validated and can_validate(cls) is False:
+        # A generated claim someone checked against a real document is
+        # well-supported. It does not become authoritative by being checked.
+        return VALIDATED_CONFIDENCE
+    if validated:
+        return max(CEILING[cls], VALIDATED_CONFIDENCE)
+    return CEILING[cls]
+
+
+def derived_confidence(parent_sources) -> float:
+    """A synthesis is never stronger than the weakest thing it was built on.
+
+    The Council's own framing, from 2026-09-04: seven answers are seven
+    claims, and a synthesis over them is an eighth — not their agreement.
+    Same arithmetic for Eyemoeba's motifs over the graph.
+    """
+    parents = list(parent_sources or [])
+    if not parents:
+        return CEILING[GENERATED]
+    return min(CEILING[GENERATED],
+               min(confidence_for(p) for p in parents))
+
+
+def check_validation(claim_source: str, evidence_source: str):
+    """May `evidence_source` validate a claim from `claim_source`?
+
+    Returns (ok, reason). The reason is written to be stored and read back —
+    a refusal that does not say why is indistinguishable from a validation
+    that never got attempted.
+    """
+    ev = classify(evidence_source)
+    cl = classify(claim_source)
+    if ev in VALIDATING:
+        return True, f"validated by {evidence_source} ({ev})"
+    if cl in (GENERATED, DERIVED) and ev in (GENERATED, DERIVED):
+        return False, (
+            f"refused: {evidence_source} ({ev}) cannot validate "
+            f"{claim_source} ({cl}) — self-generated material may not "
+            f"validate self-generated material"
+        )
+    return False, (
+        f"refused: {evidence_source} ({ev}) is not a validating source; "
+        f"only {', '.join(sorted(VALIDATING))} may validate"
+    )
+
+
+def standing(confidence: float, validated: bool, prov: str) -> str:
+    """One short phrase for how much weight a claim carries, for the prompt.
+
+    The retrieval side is where contamination actually bites: a generated
+    claim read back as context is indistinguishable from a fact unless the
+    context says so. This is what makes it say so, in words a 3B model can
+    act on rather than a number it will ignore.
+    """
+    if validated:
+        return "verified"
+    if prov == OBSERVER:
+        return "from Chazel"
+    if prov == EXTERNAL:
+        return "from an outside source"
+    if prov == MEASURED:
+        return "measured on this machine"
+    if prov == DERIVED:
+        return "your own synthesis, unverified"
+    return "your own earlier output, unverified"
+
+
+# ── schema ──────────────────────────────────────────────────────────────────
+# The columns both knowledge stores carry. Declared here, once, so the two
+# schemas cannot drift apart — but applied by each store with its own
+# connection, because this module does no I/O.
+#
+# No DEFAULT on purpose. Existing rows get NULL, which is the marker that
+# says "this row predates provenance and still needs backfilling"; a default
+# would silently declare every historical row GENERATED and make the backfill
+# unverifiable. New rows always stamp explicitly.
+COLUMNS = (
+    ("provenance",        "TEXT"),
+    ("confidence",        "REAL"),
+    ("validated",         "INTEGER"),
+    ("validation_method", "TEXT"),
+)
+
+
+def alter_statements(table: str, existing_columns) -> list:
+    """The ALTER TABLE statements `table` still needs. Pure string building.
+
+    `existing_columns` comes from the caller's PRAGMA table_info, so this
+    stays a function of values and the migration stays idempotent: run it on
+    every daemon start and it does nothing after the first.
+    """
+    have = set(existing_columns or ())
+    return [f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}"
+            for name, sql_type in COLUMNS if name not in have]

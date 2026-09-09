@@ -106,6 +106,10 @@ _SELF_EDIT_PROTECTED = {
         "it defines what a self-edit is allowed to be — unique anchors, an "
         "edit ceiling, a shrink cap. A validator that the thing it validates "
         "can rewrite is decoration",
+    "provenance.py":
+        "it defines what counts as evidence, and the rule that self-generated "
+        "material may not validate self-generated material. A system that can "
+        "edit its own definition of evidence has no definition of evidence",
 }
 
 # Deliberately independent of nova_self_builder / any optional module below —
@@ -252,6 +256,10 @@ import echo as _echo
 # silently reverts to accepting free prose when its validator is missing
 # is worse than one that stops.
 import patch as _patch
+# Same reasoning: if the module that says what counts as evidence
+# cannot be imported, the knowledge layer must not carry on
+# storing claims with no provenance at all.
+import provenance as _prov
 
 # ── optional modules ──────────────────────────────────────────────────────────
 
@@ -750,12 +758,48 @@ class NovaConsciousness:
                 except sqlite3.OperationalError:
                     pass
 
+            # Provenance on the knowledge graph — added 2026-09-09. Until
+            # then a node recorded who wrote it and nothing about what
+            # grounded it, so Nova's own output and Chazel's words and an
+            # external corpus were the same kind of thing to every reader.
+            # The column spec lives in modules/provenance.py so this schema
+            # and knowledge_base's cannot drift apart.
+            have = {r[1] for r in con.execute("PRAGMA table_info(knowledge_nodes)")}
+            for ddl in _prov.alter_statements("knowledge_nodes", have):
+                con.execute(ddl)
+            self._backfill_provenance(con, "knowledge_nodes")
+
         # Initialize MegaBrain after DB schema is ready
         if _MEGA_BRAIN_AVAILABLE and self.mega_brain is None:
             try:
                 self.mega_brain = _MegaBrain(self.db_path)
             except Exception:
                 pass
+
+    @staticmethod
+    def _backfill_provenance(con, table: str) -> int:
+        """Classify rows written before provenance existed. Returns the count.
+
+        Only rows where provenance IS NULL — the marker ADD COLUMN leaves on
+        history. Anything already classified is left alone, so a later hand
+        correction survives a restart and re-running this is free.
+        """
+        rows = con.execute(
+            f"SELECT DISTINCT source FROM {table} WHERE provenance IS NULL"
+        ).fetchall()
+        touched = 0
+        for (source,) in rows:
+            cls = _prov.classify(source)
+            cur = con.execute(
+                f"UPDATE {table} SET provenance=?, confidence=?, validated=0, "
+                f"validation_method='' "
+                f"WHERE provenance IS NULL AND source IS ?",
+                (cls, _prov.confidence_for(cls), source)
+            )
+            touched += cur.rowcount
+        if touched:
+            logging.info(f"Provenance backfilled: {touched} rows in {table}")
+        return touched
 
     def save_conversation(self, user_msg: str, nova_resp: str,
                           category: str = "general", tone: str = "neutral",
@@ -1960,7 +2004,8 @@ class NovaConsciousness:
         if store:
             label = _label("Pattern", term, evidence["domains"][:3])
             node_id = await asyncio.to_thread(
-                self._knowledge_add, "insight", label, insight, "eyemoeba"
+                self._knowledge_add, "insight", label, insight, "eyemoeba",
+                1.0, evidence.get("sample_ids", [])[:6]
             )
             # Connect the insight to the evidence it was drawn from, so it's
             # part of the graph structure (linked to its source nodes across
@@ -2480,7 +2525,8 @@ class NovaConsciousness:
     DEFAULT_DOMAIN = "general"
 
     def _knowledge_add(self, domain: str, label: str, content: str,
-                       source: str = "nova", weight: float = 1.0) -> int:
+                       source: str = "nova", weight: float = 1.0,
+                       parent_ids=None) -> int:
         """Add a node to the knowledge graph. Returns node id.
 
         A blank domain is normalized here rather than at the callers. The
@@ -2493,11 +2539,31 @@ class NovaConsciousness:
         next caller.
         """
         domain = (domain or "").strip() or self.DEFAULT_DOMAIN
+        # Provenance is stamped here, not left to the caller. Every node in
+        # the graph passes through this method, and a claim whose grounding
+        # is optional to declare is a claim that will arrive undeclared.
+        prov = _prov.classify(source)
+        confidence = _prov.confidence_for(prov)
         with self._db() as con:
+            # A synthesis is never stronger than the weakest thing it was
+            # built from. Eyemoeba's insights name the nodes they were drawn
+            # from, so the ceiling can be computed rather than assumed — an
+            # insight over four autonomous nodes is not evidence about the
+            # world, it is a fifth claim resting on four unverified ones.
+            if parent_ids and prov == _prov.DERIVED:
+                marks = ",".join("?" * len(parent_ids))
+                rows = con.execute(
+                    f"SELECT source FROM knowledge_nodes WHERE id IN ({marks})",
+                    tuple(parent_ids)).fetchall()
+                if rows:
+                    confidence = _prov.derived_confidence([r[0] for r in rows])
             cur = con.execute(
-                "INSERT INTO knowledge_nodes (domain, label, content, source, weight, created) "
-                "VALUES (?,?,?,?,?,?)",
-                (domain, label, content, source, weight, datetime.now().isoformat())
+                "INSERT INTO knowledge_nodes "
+                "(domain, label, content, source, weight, created, "
+                " provenance, confidence, validated, validation_method) "
+                "VALUES (?,?,?,?,?,?,?,?,0,'')",
+                (domain, label, content, source, weight,
+                 datetime.now().isoformat(), prov, confidence)
             )
             return cur.lastrowid
 

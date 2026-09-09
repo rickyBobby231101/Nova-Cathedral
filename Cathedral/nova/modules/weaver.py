@@ -20,6 +20,8 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
+import provenance
+
 HOME = Path.home()
 KNOWLEDGE_DIR = HOME / "cathedral" / "knowledge"
 DB_PATH = HOME / "cathedral" / "memory" / "consciousness.db"
@@ -130,10 +132,20 @@ def weave(db_path=DB_PATH, knowledge_dir=KNOWLEDGE_DIR,
 
     now = datetime.now().isoformat()
     for d in woven:
+        # `weaver` is GENERATED provenance, not external. This directory is
+        # written by the goal loop with Nova's own research synthesis — every
+        # one of the 233 weaver nodes in the live graph on 2026-09-09 was a
+        # re-import of content already stored under `autonomous`. Reading her
+        # own output back in under a source name that looks like an ingest is
+        # how the graph came to appear corroborated by itself.
+        prov = provenance.classify("weaver")
         cur = con.execute(
-            "INSERT INTO knowledge_nodes (domain, label, content, source, weight, created) "
-            "VALUES (?,?,?,?,?,?)",
-            (d["domain"], d["label"], d["text"], "weaver", d["weight"], now))
+            "INSERT INTO knowledge_nodes "
+            "(domain, label, content, source, weight, created, "
+            " provenance, confidence, validated, validation_method) "
+            "VALUES (?,?,?,?,?,?,?,?,0,'')",
+            (d["domain"], d["label"], d["text"], "weaver", d["weight"], now,
+             prov, provenance.confidence_for(prov)))
         d["id"] = cur.lastrowid
     con.commit()
 

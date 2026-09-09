@@ -19,6 +19,8 @@ import re
 import contextlib
 import sqlite3
 from datetime import datetime
+
+import provenance
 from pathlib import Path
 
 CATHEDRAL = Path.home() / "cathedral"
@@ -585,6 +587,15 @@ def init_goals_table(db_path: Path):
                 answered TEXT
             );
         """)
+        # Provenance on knowledge_base — added 2026-09-09. This is the store
+        # the Observer's prompt reads back as "Learned:", which makes it the
+        # place contamination actually bites: a claim retrieved as context is
+        # indistinguishable from a fact unless the row says what grounded it.
+        # Column spec shared with the graph's schema via modules/provenance.py.
+        have = {r[1] for r in con.execute("PRAGMA table_info(knowledge_base)")}
+        for ddl in provenance.alter_statements("knowledge_base", have):
+            con.execute(ddl)
+        backfill_provenance(db_path, con=con)
 
 
 def add_goals(db_path: Path, goals: list) -> int:
@@ -673,28 +684,122 @@ def fail_goal(db_path: Path, goal_id: int, reason: str):
 
 def store_knowledge(db_path: Path, topic: str, content: str,
                     source: str = "", goal_id: int = None):
+    """Store one learned thing, with what grounded it.
+
+    `source` here is the research *method* — web_search, file_read, reflect —
+    which is more useful than a writer name, because the method is what says
+    whether anything outside Nova's own output was involved. `reflect`
+    researches by recalling past conversations, so it grounds a new claim in
+    her own earlier words; provenance.classify is what knows that.
+    """
+    prov = provenance.classify(source)
     with _db(db_path) as con:
         con.execute(
-            "INSERT INTO knowledge_base (created, topic, content, source, goal_id) "
-            "VALUES (?,?,?,?,?)",
-            (datetime.now().isoformat(), topic, content, source, goal_id)
+            "INSERT INTO knowledge_base "
+            "(created, topic, content, source, goal_id, provenance, "
+            " confidence, validated, validation_method) "
+            "VALUES (?,?,?,?,?,?,?,0,'')",
+            (datetime.now().isoformat(), topic, content, source, goal_id,
+             prov, provenance.confidence_for(prov))
         )
 
 
+def backfill_provenance(db_path: Path, con=None) -> int:
+    """Classify knowledge_base rows written before provenance existed.
+
+    Only rows where provenance IS NULL — the marker ADD COLUMN leaves on
+    history. A row already classified keeps what it has, so a hand correction
+    survives the next start and re-running costs one SELECT.
+    """
+    def _run(c):
+        touched = 0
+        for (source,) in c.execute(
+                "SELECT DISTINCT source FROM knowledge_base "
+                "WHERE provenance IS NULL").fetchall():
+            cls = provenance.classify(source)
+            cur = c.execute(
+                "UPDATE knowledge_base SET provenance=?, confidence=?, "
+                "validated=0, validation_method='' "
+                "WHERE provenance IS NULL AND source IS ?",
+                (cls, provenance.confidence_for(cls), source))
+            touched += cur.rowcount
+        return touched
+
+    if con is not None:
+        return _run(con)
+    with _db(db_path) as c:
+        return _run(c)
+
+
 def get_knowledge(db_path: Path, topic: str = "", limit: int = 10) -> list:
+    """Recent learned rows, each carrying how much weight it can bear.
+
+    The provenance fields ride along because this is the retrieval side, and
+    retrieval is where the contamination loop closes: two of these rows reach
+    every system prompt Nova builds. A row that does not say it was her own
+    unverified output reads exactly like one that was checked.
+    """
+    cols = ("created, topic, content, source, provenance, confidence, "
+            "validated, validation_method")
     with _db(db_path) as con:
         if topic:
             rows = con.execute(
-                "SELECT created, topic, content, source FROM knowledge_base "
+                f"SELECT {cols} FROM knowledge_base "
                 "WHERE topic LIKE ? ORDER BY created DESC LIMIT ?",
                 (f"%{topic}%", limit)
             ).fetchall()
         else:
             rows = con.execute(
-                "SELECT created, topic, content, source FROM knowledge_base "
+                f"SELECT {cols} FROM knowledge_base "
                 "ORDER BY created DESC LIMIT ?", (limit,)
             ).fetchall()
-    return [{"ts": r[0], "topic": r[1], "content": r[2], "source": r[3]} for r in rows]
+    out = []
+    for r in rows:
+        prov = r[4] or provenance.classify(r[3])
+        out.append({
+            "ts": r[0], "topic": r[1], "content": r[2], "source": r[3],
+            "provenance": prov,
+            "confidence": r[5] if r[5] is not None else provenance.confidence_for(prov),
+            "validated": bool(r[6]),
+            "validation_method": r[7] or "",
+            "standing": provenance.standing(
+                r[5] if r[5] is not None else provenance.confidence_for(prov),
+                bool(r[6]), prov),
+        })
+    return out
+
+
+def validate_knowledge(db_path: Path, row_id: int, evidence_source: str) -> dict:
+    """Mark one knowledge row as checked against something — or refuse.
+
+    The rule the whole module exists for: only observer, external and
+    measured sources may validate. Self-generated material cannot validate
+    self-generated material, because that is the loop — a conclusion becomes
+    evidence for the next conclusion and nothing outside ever weighs in.
+
+    A refusal is recorded in validation_method rather than dropped, so the
+    graph carries the fact that validation was attempted and denied. A
+    refusal nobody can see looks identical to one nobody tried.
+    """
+    with _db(db_path) as con:
+        row = con.execute(
+            "SELECT source, provenance FROM knowledge_base WHERE id=?",
+            (row_id,)).fetchone()
+        if not row:
+            return {"ok": False, "error": f"no knowledge row {row_id}"}
+        claim_source = row[0] or ""
+        ok, reason = provenance.check_validation(claim_source, evidence_source)
+        if not ok:
+            con.execute(
+                "UPDATE knowledge_base SET validation_method=? WHERE id=?",
+                (reason[:300], row_id))
+            return {"ok": False, "error": reason, "id": row_id}
+        con.execute(
+            "UPDATE knowledge_base SET validated=1, confidence=?, "
+            "validation_method=? WHERE id=?",
+            (provenance.VALIDATED_CONFIDENCE, reason[:300], row_id))
+        return {"ok": True, "id": row_id, "validation_method": reason,
+                "confidence": provenance.VALIDATED_CONFIDENCE}
 
 
 def _as_sqlite_scalar(value, default=""):

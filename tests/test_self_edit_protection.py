@@ -45,6 +45,7 @@ class TestProtectedSet:
             "code_sandbox.py",
             "playground.py",
             "patch.py",
+            "provenance.py",
         }
 
     def test_every_entry_explains_itself(self):
