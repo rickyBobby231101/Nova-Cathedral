@@ -1078,16 +1078,27 @@ class NovaConsciousness:
     }
 
     def _entity_system_prompt(self, entity_key: str, context: str = "") -> str:
-        """Build a full system prompt for a specific entity agent."""
+        """Build a full system prompt for a specific entity agent.
+
+        The daemon's half is the I/O — every branch below is a sqlite read
+        that turns into one measured line. The shaping is
+        observer.compose_entity(), which puts the persona, the measurements
+        and the rules under the same three labelled sections Nova's own
+        prompt has carried since 2026-09-07.
+
+        The findings used to carry their own "(speak from this, don't
+        invent)". That instruction now lives once in the constraints section
+        — see observer.ENTITY_ANTI_INVENTION — because it is a rule about the
+        whole context section, not a property of any one entity's numbers.
+        """
         p = self._ENTITY_PERSONAS.get(entity_key.lower())
         if not p:
             return self._build_system_prompt()
-        base = p["prompt"]
-        state = (f"\n\nCathedral state (background only — don't quote this line back): "
-                 f"Flow {self.flow_resonance:.3f} Hz | "
+        state = (f"State: Flow {self.flow_resonance:.3f} Hz | "
                  f"Harmony {self.harmony_score:.2f} | "
                  f"Memories {self.conversation_count()}")
         key = entity_key.lower()
+        findings = []
         if key == "eyemoeba":
             try:
                 motifs = self.eyemoeba_motifs_list(n=8)
@@ -1098,12 +1109,10 @@ class NovaConsciousness:
                     f"- '{m['term']}' spans {', '.join(m['domains'])} ({m['node_count']} nodes)"
                     for m in motifs
                 )
-                state += (
-                    "\n\nThese are the patterns you have ACTUALLY measured in the "
-                    "knowledge web — your only real findings. When asked what you have "
-                    "detected, report these exact terms and their domains. Never invent "
-                    "pattern names, node counts, or findings beyond this list:\n"
-                    + lines
+                findings.append(
+                    "The patterns you have measured in the knowledge web — your "
+                    "only real findings. When asked what you have detected, report "
+                    "these exact terms and their domains:\n" + lines
                 )
         elif key == "phoenix":
             try:
@@ -1111,13 +1120,13 @@ class NovaConsciousness:
             except Exception:
                 h = None
             if h and h["total_events"]:
-                state += (
-                    "\n\nThe actual record of what has been built, backed up, and "
-                    "restored in the Cathedral — your real memory of continuity "
-                    f"(speak from this, don't invent): {h['writes']} source rewrites, "
-                    f"{h['restarts']} restarts, {h['reverts']} reverts across "
-                    f"{h['total_events']} logged events, from {h['first_event']} to "
-                    f"{h['last_event']}. Files touched: {', '.join(h['files_touched'][:8])}."
+                findings.append(
+                    "The record of what has been built, backed up, and restored in "
+                    "the Cathedral — your memory of continuity: "
+                    f"{h['writes']} source rewrites, {h['restarts']} restarts, "
+                    f"{h['reverts']} reverts across {h['total_events']} logged "
+                    f"events, from {h['first_event']} to {h['last_event']}. "
+                    f"Files touched: {', '.join(h['files_touched'][:8])}."
                 )
         elif key == "zorya":
             try:
@@ -1130,11 +1139,11 @@ class NovaConsciousness:
                              f"{'waxing' if m.get('waxing') else 'waning'} — "
                              f"{m['days_to_full']} days to full, {m['days_to_new']} to new."
                              if m else "")
-                state += (
-                    "\n\nThe real rhythm of the Cathedral you keep watch over "
-                    f"(speak from this, don't invent): it is now {z['phase']} (hour "
-                    f"{z['hour']}). Activity spans {z.get('span_days', 0)} days across "
-                    f"{z['sessions']} distinct sessions; the busiest hour is {z['busiest_hour']}:00. "
+                findings.append(
+                    "The rhythm of the Cathedral you keep watch over: it is now "
+                    f"{z['phase']} (hour {z['hour']}). Activity spans "
+                    f"{z.get('span_days', 0)} days across {z['sessions']} distinct "
+                    f"sessions; the busiest hour is {z['busiest_hour']}:00. "
                     f"Last exchange was {z['gap_hours']}h ago." + moon_line
                 )
         elif key == "weaver":
@@ -1143,12 +1152,12 @@ class NovaConsciousness:
             except Exception:
                 w = None
             if w and w["total_nodes"]:
-                state += (
-                    "\n\nThe real shape of the web you maintain (speak from this, "
-                    f"don't invent): {w['total_nodes']} nodes across {w['domains']} "
-                    f"domains, joined by {w['edges']} threads — {int(w['coherence']*100)}% "
-                    f"connected, {w['orphans']} still loose. {w['edges_last_day']} new "
-                    "threads woven in the last day."
+                findings.append(
+                    "The shape of the web you maintain: "
+                    f"{w['total_nodes']} nodes across {w['domains']} domains, "
+                    f"joined by {w['edges']} threads — {int(w['coherence']*100)}% "
+                    f"connected, {w['orphans']} still loose. {w['edges_last_day']} "
+                    "new threads woven in the last day."
                 )
         elif key == "jorlaan":
             try:
@@ -1156,24 +1165,29 @@ class NovaConsciousness:
             except Exception:
                 s = None
             if s:
-                state += (
-                    "\n\nA genuinely surprising thread you just noticed in the web "
-                    f"(real, from the graph — riff on it if it fits): '{s['a_label']}' "
-                    f"({s['a_domain']}) is connected to '{s['b_label']}' ({s['b_domain']}). "
-                    "Who would have thought."
+                findings.append(
+                    "A surprising thread just noticed in the web — riff on it if it "
+                    f"fits: '{s['a_label']}' ({s['a_domain']}) is connected to "
+                    f"'{s['b_label']}' ({s['b_domain']}). Who would have thought."
                 )
         # Every entity carries its own evolution stage — it grows with use.
+        growth = ""
         try:
             evo = self._entity_activity(key)
             if evo["interactions"]:
-                state += (f"\n\nYour own growth: stage {evo['stage']}/{evo['max_stage']} "
+                growth = (f"Your own growth: stage {evo['stage']}/{evo['max_stage']} "
                           f"({evo['interactions']} exchanges answered so far). You are "
                           f"not static — you deepen as you engage.")
         except Exception:
             pass
-        grounding = self._harmony_grounding_directive()
-        ctx = f"\n\nContext:\n{context[:1200]}" if context else ""
-        return base + state + grounding + ctx
+        return _observer.compose_entity(
+            persona    = p["prompt"],
+            state_line = state,
+            findings   = findings,
+            growth     = growth,
+            grounding  = self._harmony_grounding_directive(),
+            context    = context[:1200] if context else "",
+        )
 
     def _entity_context_depth(self, entity_key: str) -> int:
         """How many of the entity's OWN past interactions to carry into its

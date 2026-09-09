@@ -7,6 +7,8 @@ new analysis finds genuine cross-domain terms and ignores noise.
 import json
 import sqlite3
 
+import observer
+
 
 def _add_node(nova, domain, label, content):
     return nova._knowledge_add(domain, label, content)
@@ -136,8 +138,15 @@ def test_entity_prompt_includes_real_motifs(nova):
     nova._eyemoeba_store_motifs(nova._eyemoeba_analyze())
     prompt = nova._entity_system_prompt("eyemoeba")
     assert "resonance" in prompt
-    assert "ACTUALLY measured" in prompt
-    assert "Never invent" in prompt
+    # The rule against inventing findings used to sit inside this entity's own
+    # measured block ("ACTUALLY measured ... Never invent"). It now applies to
+    # the whole OBSERVER CONTEXT section and is stated once in the constraints
+    # — the question the test asks is unchanged: is Eyemoeba still told it may
+    # not go past what was measured?
+    assert observer.ENTITY_ANTI_INVENTION in prompt
+    assert prompt.index(observer.SECTION_CONSTRAINTS) < prompt.index(
+        observer.ENTITY_ANTI_INVENTION
+    ), "the rule must live under SYSTEM CONSTRAINTS, not beside the data"
 
 
 def test_other_entity_prompts_unaffected(nova):

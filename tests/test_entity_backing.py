@@ -7,6 +7,8 @@ import json
 import sqlite3
 from datetime import datetime, timedelta
 
+import observer
+
 
 # ── Phoenix — self-build/restoration history ────────────────────────────────
 
@@ -133,7 +135,10 @@ def test_phoenix_prompt_includes_real_history(nova, monkeypatch, tmp_path):
     monkeypatch.setattr(type(nova), "_BUILD_LOG", log)
     prompt = nova._entity_system_prompt("phoenix")
     assert "source rewrites" in prompt
-    assert "don't invent" in prompt
+    # Same rule, moved: "(speak from this, don't invent)" was a parenthetical
+    # on Phoenix's own history line and is now one constraint covering the
+    # whole measured section. Still asked, still answered.
+    assert observer.ENTITY_ANTI_INVENTION in prompt
 
 
 def test_zorya_prompt_includes_real_rhythm(nova):

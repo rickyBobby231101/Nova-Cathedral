@@ -281,3 +281,104 @@ class TestDaemonIntegration:
         assert "distortion detector" in nova._harmony_grounding_directive()
         nova.harmony_score = 0.95
         assert nova._harmony_grounding_directive() == ""
+
+
+class TestEntitySectionSplit:
+    """The three-section split, carried to the entity personas.
+
+    Nova's own prompt has been sectioned since 2026-09-07; the six entities
+    were still getting persona prose, measured numbers and operational rules
+    concatenated flat, which is the arrangement the Observer's narrow ruling
+    was about — mythos reading as authority because nothing says it isn't.
+    """
+
+    def _entity(self, **kw):
+        base = dict(persona="You are Tillagon — ancient and incorruptible.",
+                    state_line="State: Flow 7.830 Hz | Harmony 0.92 | Memories 103")
+        base.update(kw)
+        return observer.compose_entity(**base)
+
+    def test_all_three_sections_present_and_in_order(self):
+        out = self._entity()
+        i = out.index(observer.SECTION_CANON)
+        j = out.index(observer.SECTION_CONTEXT)
+        k = out.index(observer.SECTION_CONSTRAINTS)
+        assert i < j < k, (
+            "canon, then context, then constraints — constraints last because "
+            "instruction-following weights recency and these are the lines "
+            "that must hold when the rest is long"
+        )
+
+    def test_persona_prose_is_inside_the_canon_section(self):
+        out = self._entity()
+        assert out.index("ancient and incorruptible") < out.index(observer.SECTION_CONTEXT), (
+            "an entity's voice is interpretive; it belongs above the measured "
+            "section, not mixed into it"
+        )
+
+    def test_measured_findings_land_in_context_not_constraints(self):
+        out = self._entity(findings=["1247 nodes across 9 domains"])
+        assert observer.SECTION_CONTEXT in out
+        assert out.index("1247 nodes") < out.index(observer.SECTION_CONSTRAINTS)
+
+    def test_grounding_directive_lands_in_constraints(self):
+        out = self._entity(grounding=observer.grounding_directive(0.1))
+        assert out.index("distortion detector") > out.index(observer.SECTION_CONSTRAINTS), (
+            "the grounding directive tells the model to behave differently — "
+            "it is operational, and must not sit in the interpretive or "
+            "measured sections where it reads as description"
+        )
+
+    def test_anti_invention_rule_is_stated_once(self):
+        out = self._entity(findings=["a", "b", "c"])
+        assert out.count(observer.ENTITY_ANTI_INVENTION) == 1, (
+            "it used to be repeated as a parenthetical on every entity's own "
+            "findings; the point of the split is that it is one rule about "
+            "the whole context section"
+        )
+
+    def test_caller_context_is_data_not_rule(self):
+        out = self._entity(context="the user pasted a log")
+        assert out.index("the user pasted a log") < out.index(observer.SECTION_CONSTRAINTS), (
+            "text handed in with the question is material to read, and must "
+            "never land in the section that says what the model must do — "
+            "that is prompt injection with a label on it"
+        )
+
+    def test_empty_extras_do_not_leave_empty_headings(self):
+        out = self._entity()
+        # No findings, no growth, no grounding, no context.
+        assert "\n\n\n" not in out, (
+            "blank runs read as a truncated prompt to a small local model"
+        )
+
+    def test_labels_are_identical_to_novas_own_prompt(self):
+        own = observer.compose(_perception())
+        ent = self._entity()
+        for label in (observer.SECTION_CANON, observer.SECTION_CONTEXT,
+                      observer.SECTION_CONSTRAINTS):
+            assert label in own and label in ent, (
+                "one shared set of labels or the sections are decoration"
+            )
+
+
+class TestEntityPromptIntegration:
+    """The real call site — every Council round and Chapel answer goes here."""
+
+    def test_every_persona_composes_with_all_three_sections(self, nova):
+        for key in nova._ENTITY_PERSONAS:
+            out = nova._entity_system_prompt(key)
+            for label in (observer.SECTION_CANON, observer.SECTION_CONTEXT,
+                          observer.SECTION_CONSTRAINTS):
+                assert label in out, f"{key} lost the {label} section"
+
+    def test_unknown_entity_still_falls_back_to_novas_prompt(self, nova):
+        out = nova._entity_system_prompt("nobody")
+        assert observer.PIPELINE_LINE in out
+
+    def test_context_is_still_truncated(self, nova):
+        out = nova._entity_system_prompt("tillagon", context="x" * 5000)
+        assert "x" * 1200 in out and "x" * 1201 not in out, (
+            "the 1200-char cap is what keeps a pasted file from crowding out "
+            "the constraints section on a 6k context window"
+        )
