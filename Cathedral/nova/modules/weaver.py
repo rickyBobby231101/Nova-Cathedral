@@ -169,6 +169,23 @@ def prettify(stem: str) -> str:
     return label[:1].upper() + label[1:]
 
 
+def _reclassify(con, label: str, declared: str) -> int:
+    """Point an existing node at its declared source. Returns rows changed.
+
+    Guarded on the source actually differing, so a run over an unchanged
+    corpus writes nothing at all — the Weaver runs on every third evolution
+    cycle and must stay free when there is nothing to do.
+    """
+    prov = provenance.classify(declared)
+    cur = con.execute(
+        "UPDATE knowledge_nodes SET source=?, provenance=?, confidence=?, "
+        "validation_method=? WHERE label=? AND source IS NOT ?",
+        (declared, prov, provenance.confidence_for(prov),
+         f"reclassified from the document's declared source: {declared}",
+         label, declared))
+    return cur.rowcount
+
+
 def weave(db_path=DB_PATH, knowledge_dir=KNOWLEDGE_DIR,
           min_similarity=0.18, max_edges_per_node=3, dry_run=False) -> dict:
     """Weave new knowledge docs into the graph. Returns a summary dict.
@@ -191,12 +208,25 @@ def weave(db_path=DB_PATH, knowledge_dir=KNOWLEDGE_DIR,
     known = graph_fingerprints(con)
 
     woven, skipped, skipped_duplicate, entries_dropped = [], 0, 0, 0
+    reclassified = 0
     for doc in docs:
         if doc.name.startswith("."):   # dotfiles = daemon naming bug, not docs
             continue
         label = prettify(doc.stem)
         if label in existing:
             skipped += 1
+            # A doc already in the graph can still change hands. Adding
+            # `source: chazel` to a document the Weaver imported months ago
+            # had no effect before this — the label-skip fired first and the
+            # node kept whatever source it was born with, so declaring
+            # ownership was a change to a file that the graph never saw.
+            # Metadata only: the source, its provenance and its confidence.
+            # Content is never rewritten here, because a re-read is not a
+            # correction and the document is the Observer's, not the code's.
+            declared = declared_source(
+                doc.read_text(encoding="utf-8", errors="replace"))
+            if declared and not dry_run:
+                reclassified += _reclassify(con, label, declared)
             continue
         raw = doc.read_text(encoding="utf-8", errors="replace")
         text = strip_frontmatter(raw).strip()
@@ -239,12 +269,18 @@ def weave(db_path=DB_PATH, knowledge_dir=KNOWLEDGE_DIR,
         "documents": len(docs), "woven": len(woven), "skipped": skipped,
         "skipped_duplicate": skipped_duplicate,
         "entries_dropped": entries_dropped,
+        "reclassified": reclassified,
         "edges_added": 0, "edges_strengthened": 0,
         "domains": dict(Counter(d["domain"] for d in woven)),
         "sample": [(d["domain"], d["label"], d["weight"]) for d in woven[:15]],
     }
 
     if dry_run or not woven:
+        # A run that only reclassified still has a transaction to commit —
+        # this is the early return, and it used to close the connection and
+        # throw the update away.
+        if reclassified:
+            con.commit()
         con.close()
         return summary
 

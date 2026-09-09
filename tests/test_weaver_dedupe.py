@@ -270,3 +270,60 @@ class TestHandPlacedDocuments:
         weaver.weave(db_path=db, knowledge_dir=kdir)
         second = weaver.weave(db_path=db, knowledge_dir=kdir)
         assert second["woven"] == 0 and second["skipped"] == 1
+
+    def test_declaring_ownership_reclassifies_a_doc_already_woven(self, graph):
+        """Adding `source: chazel` to a document the Weaver imported months
+        ago used to do nothing: the label-skip fired first and the node kept
+        whatever source it was born with, so declaring ownership was a change
+        to a file the graph never saw. `mythos_the_observer.md` had to be
+        corrected by hand on 2026-09-09 for exactly this reason."""
+        db, kdir = graph
+        doc = kdir / "mythos_the_observer.md"
+        doc.write_text("# Mythos\n\nThe brain is a biological antenna.")
+        weaver.weave(db_path=db, knowledge_dir=kdir)
+
+        doc.write_text("---\nsource: chazel\n---\n\n# Mythos\n\n"
+                       "The brain is a biological antenna.")
+        s = weaver.weave(db_path=db, knowledge_dir=kdir)
+        assert s["reclassified"] == 1
+        con = sqlite3.connect(db)
+        source, prov, conf = con.execute(
+            "SELECT source, provenance, confidence FROM knowledge_nodes").fetchone()
+        con.close()
+        assert (source, prov, conf) == ("chazel", "observer", 1.0)
+
+    def test_reclassifying_never_rewrites_content(self, graph):
+        """A re-read is not a correction, and the document is the Observer's,
+        not the code's. Metadata only."""
+        db, kdir = graph
+        doc = kdir / "mine.md"
+        doc.write_text("# Mine\n\nThe original words.")
+        weaver.weave(db_path=db, knowledge_dir=kdir)
+        doc.write_text("---\nsource: chazel\n---\n\n# Mine\n\nRewritten words.")
+        weaver.weave(db_path=db, knowledge_dir=kdir)
+        con = sqlite3.connect(db)
+        content = con.execute("SELECT content FROM knowledge_nodes").fetchone()[0]
+        con.close()
+        assert "The original words." in content
+        assert "Rewritten words." not in content
+
+    def test_an_unchanged_corpus_writes_nothing(self, graph):
+        """The Weaver runs every third evolution cycle; it must stay free
+        when there is nothing to do."""
+        db, kdir = graph
+        (kdir / "mine.md").write_text("---\nsource: chazel\n---\n\n# Mine\n\nWords.")
+        weaver.weave(db_path=db, knowledge_dir=kdir)
+        second = weaver.weave(db_path=db, knowledge_dir=kdir)
+        assert second["reclassified"] == 0
+
+    def test_a_dry_run_reclassifies_nothing(self, graph):
+        db, kdir = graph
+        doc = kdir / "mine.md"
+        doc.write_text("# Mine\n\nWords.")
+        weaver.weave(db_path=db, knowledge_dir=kdir)
+        doc.write_text("---\nsource: chazel\n---\n\n# Mine\n\nWords.")
+        weaver.weave(db_path=db, knowledge_dir=kdir, dry_run=True)
+        con = sqlite3.connect(db)
+        source = con.execute("SELECT source FROM knowledge_nodes").fetchone()[0]
+        con.close()
+        assert source == "hand_placed"
