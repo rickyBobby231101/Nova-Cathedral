@@ -195,3 +195,78 @@ class TestDedupe:
         con.close()
         assert prov == "generated"
         assert conf <= 0.3
+
+
+class TestHandPlacedDocuments:
+    """A document a person put here is not Nova's own output.
+
+    The blanket `weaver -> GENERATED` rule was right for the 230 documents the
+    research loop appends and wrong for the two the Observer wrote by hand:
+    `mythos_the_observer.md` — the source the canon itself cites for the
+    Carbon-Silica Bridge, the Navel Anchor and the Glyph Codex — was sitting
+    in the graph classified as Nova's own generated text.
+    """
+
+    def test_appended_documents_are_the_loops(self):
+        text = "\n\n## 2026-09-01T10:00:00.000000\n\nA synthesis.\n"
+        assert not weaver.written_by_hand(text)
+
+    def test_a_document_with_no_timestamp_heading_was_placed_by_a_person(self):
+        """append_knowledge writes every note under a timestamp heading,
+        without exception — so the absence of one is real evidence. Measured
+        across the whole corpus: 230 of 232 docs are pure appends, and the 2
+        without a heading are exactly the ones written by hand. Zero mixed."""
+        assert weaver.written_by_hand("# The Observer — Mythos\n\nThe brain is an antenna.")
+
+    def test_a_hand_placed_doc_is_external_not_generated(self, graph):
+        db, kdir = graph
+        (kdir / "mythos_the_observer.md").write_text(
+            "# The Observer — Mythos\n\nThe brain is a biological antenna.")
+        weaver.weave(db_path=db, knowledge_dir=kdir)
+        con = sqlite3.connect(db)
+        source, prov = con.execute(
+            "SELECT source, provenance FROM knowledge_nodes").fetchone()
+        con.close()
+        assert source == "hand_placed"
+        assert prov == "external", (
+            "it entered from outside Nova — that is the honest claim, and it "
+            "is the one that lets it validate her output"
+        )
+
+    def test_hand_placed_is_not_promoted_to_the_observers_voice(self, graph):
+        """Someone dropping a downloaded article here is still someone
+        dropping a file. Calling that Chazel's word would be the same
+        laundering the Weaver was just fixed for, pointed the other way."""
+        db, kdir = graph
+        (kdir / "someones_article.md").write_text("# An article\n\nSomeone else wrote this.")
+        weaver.weave(db_path=db, knowledge_dir=kdir)
+        con = sqlite3.connect(db)
+        source = con.execute("SELECT source FROM knowledge_nodes").fetchone()[0]
+        con.close()
+        assert source != "chazel"
+
+    def test_frontmatter_can_declare_the_observers_own_writing(self, graph):
+        """The explicit declaration wins over the structural guess: him
+        saying "this is mine" is better evidence than a missing heading."""
+        db, kdir = graph
+        (kdir / "mine.md").write_text(
+            "---\nsource: chazel\ntype: mythos\n---\n\nThe Return of Resonance is this.")
+        weaver.weave(db_path=db, knowledge_dir=kdir)
+        con = sqlite3.connect(db)
+        source, prov = con.execute(
+            "SELECT source, provenance FROM knowledge_nodes").fetchone()
+        con.close()
+        assert source == "chazel" and prov == "observer"
+
+    def test_a_declaration_in_the_body_is_not_a_declaration(self, graph):
+        """A `source:` line in prose is writing about sources, not a claim
+        about this document."""
+        raw = "# Notes\n\nsource: chazel was mentioned in the meeting.\n"
+        assert weaver.declared_source(raw) == ""
+
+    def test_a_hand_placed_doc_is_not_rewoven_every_run(self, graph):
+        db, kdir = graph
+        (kdir / "mythos_the_observer.md").write_text("# Mythos\n\nThe brain is an antenna.")
+        weaver.weave(db_path=db, knowledge_dir=kdir)
+        second = weaver.weave(db_path=db, knowledge_dir=kdir)
+        assert second["woven"] == 0 and second["skipped"] == 1

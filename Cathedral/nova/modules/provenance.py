@@ -109,6 +109,14 @@ SOURCE_CLASS = {
     # checked. If genuinely external documents are ever dropped there, they
     # need their own source — re-import must not be able to promote a claim.
     "weaver":         GENERATED,
+    # A document a person put in the knowledge directory rather than the
+    # research loop appending it — detected structurally, by the absence of
+    # the "## <iso timestamp>" heading append_knowledge always writes.
+    # EXTERNAL, not OBSERVER: someone placing a downloaded article there is
+    # still someone placing a file, and the honest claim is only that this
+    # entered from outside Nova. A document that is actually the Observer's
+    # says so in its frontmatter (`source: chazel`) and is stored as such.
+    "hand_placed":    EXTERNAL,
 
     # knowledge_base — the sidecar the Observer's prompt reads as "Learned:"
     "chazel_taught":  OBSERVER,
@@ -232,6 +240,26 @@ def standing(confidence: float, validated: bool, prov: str) -> str:
     if prov == DERIVED:
         return "your own synthesis, unverified"
     return "your own earlier output, unverified"
+
+
+# ── identity ────────────────────────────────────────────────────────────────
+def fingerprint(text: str) -> str:
+    """What makes two pieces of knowledge the same piece of knowledge.
+
+    Lives here rather than in the Weaver because two callers need it and only
+    one of them is optional: the Weaver uses it to refuse a re-import, and the
+    canon importer uses it to stay re-runnable. Asking "have I already got
+    this claim?" is the same question as asking where a claim came from,
+    answered from the other side.
+
+    Whitespace-normalised and truncated, because that is exactly how the
+    copies differ — the graph stores a synthesis as the model produced it, a
+    .md file stores the same string wrapped in a heading with whatever line
+    breaks an append left behind. 200 characters was checked against the real
+    corpus, not chosen.
+    """
+    import re as _re
+    return _re.sub(r"\s+", " ", text).strip().lower()[:200]
 
 
 # ── schema ──────────────────────────────────────────────────────────────────

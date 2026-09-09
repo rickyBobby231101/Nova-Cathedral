@@ -46,6 +46,7 @@ class TestProtectedSet:
             "playground.py",
             "patch.py",
             "provenance.py",
+            "canon.py",
         }
 
     def test_every_entry_explains_itself(self):

@@ -81,17 +81,49 @@ def split_entries(text: str) -> list:
     return [p.strip() for p in _ENTRY_HEADING_RE.split(text) if p.strip()]
 
 
-def fingerprint(text: str) -> str:
-    """What makes two pieces of knowledge the same piece of knowledge.
+def written_by_hand(text: str) -> bool:
+    """True when a person put this document here, not the goal loop.
 
-    Whitespace-normalised and truncated, because the copies differ in exactly
-    those two ways: the graph stores a synthesis as the model produced it,
-    and the .md file stores the same string wrapped in a timestamp heading
-    and whatever line breaks the append left behind. Comparing full text
-    would call them different; comparing too little would call unrelated
-    notes the same. 200 characters was checked against the real corpus.
+    `append_knowledge` writes every note under a "## <iso timestamp>"
+    heading, without exception — so a document with no such heading was not
+    produced by the research loop. Measured across the whole corpus on
+    2026-09-09: 230 of 232 documents are purely appended entries, 2 have no
+    timestamp heading at all, and those 2 are exactly the ones the Observer
+    wrote by hand. Zero mixed. No new convention is needed and no file has to
+    be edited to declare itself; the distinction is already on disk.
+
+    What this does NOT establish is authorship of the *content*. A person
+    placing a downloaded article here is still a person placing a file, so
+    these are stored as `hand_placed` (EXTERNAL — it entered from outside
+    Nova, which is the honest claim) rather than as the Observer's voice.
+    Frontmatter `source: chazel` is how a document says it is his; see
+    declared_source.
     """
-    return re.sub(r"\s+", " ", text).strip().lower()[:200]
+    return not _ENTRY_HEADING_RE.search(text)
+
+
+_DECLARED_SOURCE_RE = re.compile(
+    r"^\s*(?:source|author)\s*:\s*[\"']?([A-Za-z0-9_:.\-]+)", re.M)
+
+
+def declared_source(raw: str) -> str:
+    """A `source:` or `author:` line in the doc's frontmatter, or "".
+
+    Read from the frontmatter block only — a `source:` line in the body is
+    prose about sources, not a claim about this document. An explicit
+    declaration always wins over the structural guess, because the Observer
+    saying "this is mine" is better evidence than the absence of a timestamp.
+    """
+    m = _FRONTMATTER_RE.match(raw)
+    if not m:
+        return ""
+    found = _DECLARED_SOURCE_RE.search(m.group(0))
+    return found.group(1).strip().lower() if found else ""
+
+
+# One definition, two callers — the canon importer needs it too, and it must
+# not depend on the Weaver being importable. See provenance.fingerprint.
+fingerprint = provenance.fingerprint
 
 
 def graph_fingerprints(con) -> set:
@@ -146,8 +178,12 @@ def weave(db_path=DB_PATH, knowledge_dir=KNOWLEDGE_DIR,
     """
     docs = sorted(Path(knowledge_dir).rglob("*.md"))
     con = sqlite3.connect(db_path)
+    # Not scoped to source='weaver' any more: a hand-placed doc is now stored
+    # under its own source, and scoping the "already woven" check to `weaver`
+    # would re-weave it on every run.
     existing = {r[0] for r in con.execute(
-        "SELECT label FROM knowledge_nodes WHERE source='weaver'")}
+        "SELECT label FROM knowledge_nodes WHERE source IN "
+        "('weaver', 'hand_placed', 'chazel')")}
 
     # What the graph already holds, so nothing is imported twice. Measured on
     # the live corpus 2026-09-09: 421 of 681 entries (62%) across 232 docs
@@ -162,10 +198,17 @@ def weave(db_path=DB_PATH, knowledge_dir=KNOWLEDGE_DIR,
         if label in existing:
             skipped += 1
             continue
-        text = strip_frontmatter(
-            doc.read_text(encoding="utf-8", errors="replace")).strip()
+        raw = doc.read_text(encoding="utf-8", errors="replace")
+        text = strip_frontmatter(raw).strip()
         if not text:
             continue
+        # Who this document belongs to. An explicit frontmatter declaration
+        # wins; otherwise a doc with no timestamp heading was placed here by
+        # a person rather than appended by the research loop. Everything else
+        # is the loop's own output coming back around, which is what `weaver`
+        # now means and why provenance classifies it as generated.
+        source = declared_source(raw) or (
+            "hand_placed" if written_by_hand(text) else "weaver")
         # Keep only what the graph does not already have. The goal loop writes
         # every research synthesis three times — knowledge_base, the .md file,
         # and the graph as `autonomous` — and the Weaver then read the .md
@@ -190,7 +233,7 @@ def weave(db_path=DB_PATH, knowledge_dir=KNOWLEDGE_DIR,
         domain = classify_domain(doc.stem, text)
         weight = max(0.6, min(2.0, len(text) / 4000))
         woven.append({"label": label, "domain": domain, "text": text,
-                      "weight": round(weight, 2)})
+                      "weight": round(weight, 2), "source": source})
 
     summary = {
         "documents": len(docs), "woven": len(woven), "skipped": skipped,
@@ -213,13 +256,13 @@ def weave(db_path=DB_PATH, knowledge_dir=KNOWLEDGE_DIR,
         # re-import of content already stored under `autonomous`. Reading her
         # own output back in under a source name that looks like an ingest is
         # how the graph came to appear corroborated by itself.
-        prov = provenance.classify("weaver")
+        prov = provenance.classify(d["source"])
         cur = con.execute(
             "INSERT INTO knowledge_nodes "
             "(domain, label, content, source, weight, created, "
             " provenance, confidence, validated, validation_method) "
             "VALUES (?,?,?,?,?,?,?,?,0,'')",
-            (d["domain"], d["label"], d["text"], "weaver", d["weight"], now,
+            (d["domain"], d["label"], d["text"], d["source"], d["weight"], now,
              prov, provenance.confidence_for(prov)))
         d["id"] = cur.lastrowid
     con.commit()

@@ -110,6 +110,11 @@ _SELF_EDIT_PROTECTED = {
         "it defines what counts as evidence, and the rule that self-generated "
         "material may not validate self-generated material. A system that can "
         "edit its own definition of evidence has no definition of evidence",
+    "canon.py":
+        "it is the path the Observer's own words take into the graph, and it "
+        "quotes them rather than summarising. An edit here could change what "
+        "his canon says on the way in — concealed provenance, which his canon "
+        "names as a Silent Order construct",
 }
 
 # Deliberately independent of nova_self_builder / any optional module below —
@@ -260,6 +265,7 @@ import patch as _patch
 # cannot be imported, the knowledge layer must not carry on
 # storing claims with no provenance at all.
 import provenance as _prov
+import canon as _canon
 
 # ── optional modules ──────────────────────────────────────────────────────────
 
@@ -2567,6 +2573,68 @@ class NovaConsciousness:
             )
             return cur.lastrowid
 
+    CANON_DOMAIN = "mythos"
+
+    def _canon_path(self) -> Path:
+        """The canon file, from the repo tree or the runtime mirror.
+
+        Two copies exist and are kept in sync by hand. The repo copy is
+        canonical, so it is checked first; the mirror is the fallback for a
+        daemon running from an installed tree with no repo beside it.
+        """
+        for base in (_NOVA_ROOT.parent.parent, self.cathedral_path):
+            p = Path(base) / _canon.CANON_RELATIVE
+            if p.exists():
+                return p
+        return Path(_NOVA_ROOT.parent.parent) / _canon.CANON_RELATIVE
+
+    def import_canon(self) -> dict:
+        """Read blueprint/01_MYTHOS_CANON.md into the graph as Chazel's voice.
+
+        The canon says of itself that it is authority and only the Observer
+        writes it — and until 2026-09-09 not one line of it was in the graph.
+        Nova held 744 nodes, 15 marked `chazel`, and most of those 15 were
+        encyclopedia entries about Gnosticism and quantum mechanics rather
+        than anything he wrote. She has been generating around a mythos she
+        was handed two sentences of.
+
+        Stored under `source='chazel'`, which provenance puts at OBSERVER —
+        the only class allowed to validate anything. That is the point: his
+        words are the one thing in the graph that can settle a question.
+
+        Re-runnable. Sections already present are skipped by content
+        fingerprint, so editing one paragraph of the canon and restarting
+        adds that paragraph and nothing else. Nothing is ever updated in
+        place or deleted: a canon section that changes is a new node beside
+        the old one, because the file's own rule is that corrections
+        supersede rather than erase.
+        """
+        path = self._canon_path()
+        if not path.exists():
+            return {"ok": False, "error": f"no canon at {path}"}
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError as e:
+            return {"ok": False, "error": f"unreadable canon: {e}"}
+
+        with self._db() as con:
+            known = {_prov.fingerprint(r[0]) for r in
+                     con.execute("SELECT content FROM knowledge_nodes")}
+
+        added, skipped = [], 0
+        for entry in _canon.entries(text):
+            if _prov.fingerprint(entry["content"]) in known:
+                skipped += 1
+                continue
+            self._knowledge_add(self.CANON_DOMAIN, entry["label"],
+                                entry["content"], "chazel")
+            added.append(entry["label"])
+        if added:
+            logging.info(f"Canon imported: {len(added)} sections in the "
+                         f"Observer's voice ({', '.join(added[:4])}…)")
+        return {"ok": True, "added": added, "skipped": skipped,
+                "path": str(path)}
+
     def _knowledge_connect(self, from_id: int, to_id: int,
                             strength: float = 0.5, resonance: float = 0.5):
         """Create or strengthen an edge between two knowledge nodes."""
@@ -4730,6 +4798,12 @@ class NovaConsciousness:
             return result
 
         # ── web_search ────────────────────────────────────────────────────────
+        elif cmd == "canon_import":
+            # Re-read the canon after editing it, without a restart. The
+            # Observer writes that file; waiting for a daemon restart to see
+            # his own words land is friction on the one input that matters.
+            return await asyncio.to_thread(self.import_canon)
+
         elif cmd == "web_search":
             query = d.get("query", d.get("prompt", ""))
             if not query:
@@ -6002,6 +6076,12 @@ class NovaConsciousness:
         logging.info("Cathedral awakening sequence initiated…")
         await self.create_cathedral_structure()
         await self.load_mythos_index()
+        # The Observer's own words, before anything she generates. Cheap when
+        # nothing changed: one SELECT and a fingerprint per section.
+        try:
+            await asyncio.to_thread(self.import_canon)
+        except Exception as e:
+            self._note_error("import_canon", e)
         await self.initialize_socket()
         await self.start_voice_circuits()
         await self.begin_flow_monitoring()
