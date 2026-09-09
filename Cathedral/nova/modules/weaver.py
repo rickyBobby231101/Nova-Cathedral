@@ -8,6 +8,14 @@ documents that share enough significant vocabulary get connected by edges
 source='weaver') are skipped, and edge weaving strengthens existing threads
 rather than duplicating them (mirrors the daemon's ON CONFLICT upsert).
 
+**It also weaves nothing the graph already holds.** This directory is not an
+outside library — the goal loop writes every research synthesis into it, and
+into the graph as `autonomous`, so reading it back created a second copy of
+Nova's own thinking wearing a source name that looked like an ingest. Every
+one of the 233 weaver nodes in the live graph on 2026-09-09 was such a copy.
+Entries are compared by content fingerprint against the whole graph, not just
+against the Weaver's own nodes, because the duplication crosses sources.
+
 Usage:
     python3 weaver.py            # weave new docs + edges
     python3 weaver.py --dry-run  # show what would be woven, change nothing
@@ -60,6 +68,45 @@ def strip_frontmatter(text: str) -> str:
     return _FRONTMATTER_RE.sub("", text, count=1)
 
 
+# `append_knowledge` writes each note as "\n\n## <iso timestamp>\n\n<content>\n",
+# so a knowledge doc is not one document — it is a pile of separate entries
+# that happen to share a filename. Splitting on that heading is what makes
+# per-entry deduplication possible; a doc with no such heading is one entry,
+# which is the right answer for a file someone wrote by hand.
+_ENTRY_HEADING_RE = re.compile(r"^##\s+\d{4}-\d{2}-\d{2}T[\d:.]+\s*$", re.M)
+
+
+def split_entries(text: str) -> list:
+    """A knowledge doc as the entries it was appended in."""
+    return [p.strip() for p in _ENTRY_HEADING_RE.split(text) if p.strip()]
+
+
+def fingerprint(text: str) -> str:
+    """What makes two pieces of knowledge the same piece of knowledge.
+
+    Whitespace-normalised and truncated, because the copies differ in exactly
+    those two ways: the graph stores a synthesis as the model produced it,
+    and the .md file stores the same string wrapped in a timestamp heading
+    and whatever line breaks the append left behind. Comparing full text
+    would call them different; comparing too little would call unrelated
+    notes the same. 200 characters was checked against the real corpus.
+    """
+    return re.sub(r"\s+", " ", text).strip().lower()[:200]
+
+
+def graph_fingerprints(con) -> set:
+    """Every piece of knowledge the graph already holds, from any source.
+
+    Deliberately not filtered to source='weaver'. The duplication this exists
+    to stop crosses sources — the goal loop stores a synthesis as
+    `autonomous` and writes the same text to a .md file, which came back in
+    as `weaver`. A dedupe that only compared the Weaver's own nodes would
+    have found nothing wrong at all.
+    """
+    return {fingerprint(r[0]) for r in
+            con.execute("SELECT content FROM knowledge_nodes")}
+
+
 STOPWORDS = set("""
 the and for with that this from have will your which their about would there
 been they them then than what when where into more some also each other
@@ -102,7 +149,12 @@ def weave(db_path=DB_PATH, knowledge_dir=KNOWLEDGE_DIR,
     existing = {r[0] for r in con.execute(
         "SELECT label FROM knowledge_nodes WHERE source='weaver'")}
 
-    woven, skipped = [], 0
+    # What the graph already holds, so nothing is imported twice. Measured on
+    # the live corpus 2026-09-09: 421 of 681 entries (62%) across 232 docs
+    # were already stored, 151 docs duplicated in full.
+    known = graph_fingerprints(con)
+
+    woven, skipped, skipped_duplicate, entries_dropped = [], 0, 0, 0
     for doc in docs:
         if doc.name.startswith("."):   # dotfiles = daemon naming bug, not docs
             continue
@@ -114,6 +166,27 @@ def weave(db_path=DB_PATH, knowledge_dir=KNOWLEDGE_DIR,
             doc.read_text(encoding="utf-8", errors="replace")).strip()
         if not text:
             continue
+        # Keep only what the graph does not already have. The goal loop writes
+        # every research synthesis three times — knowledge_base, the .md file,
+        # and the graph as `autonomous` — and the Weaver then read the .md
+        # copy back in under a source name that looked like an outside ingest.
+        # All 233 weaver nodes in the live graph on 2026-09-09 were re-imports
+        # of content already stored. Filtering per entry rather than per
+        # document is what keeps a doc that holds one new note beside three
+        # old ones: the new note is woven, the three are not.
+        entries = split_entries(text)
+        fresh = []
+        for entry in entries:
+            fp = fingerprint(entry)
+            if fp in known:
+                entries_dropped += 1
+                continue
+            known.add(fp)          # and not twice within one run either
+            fresh.append(entry)
+        if not fresh:
+            skipped_duplicate += 1
+            continue
+        text = "\n\n".join(fresh)
         domain = classify_domain(doc.stem, text)
         weight = max(0.6, min(2.0, len(text) / 4000))
         woven.append({"label": label, "domain": domain, "text": text,
@@ -121,6 +194,8 @@ def weave(db_path=DB_PATH, knowledge_dir=KNOWLEDGE_DIR,
 
     summary = {
         "documents": len(docs), "woven": len(woven), "skipped": skipped,
+        "skipped_duplicate": skipped_duplicate,
+        "entries_dropped": entries_dropped,
         "edges_added": 0, "edges_strengthened": 0,
         "domains": dict(Counter(d["domain"] for d in woven)),
         "sample": [(d["domain"], d["label"], d["weight"]) for d in woven[:15]],
@@ -217,7 +292,10 @@ def main():
 
     s = weave(min_similarity=args.min_similarity,
               max_edges_per_node=args.max_edges_per_node, dry_run=args.dry_run)
-    print(f"{s['documents']} documents: {s['woven']} to weave, {s['skipped']} already woven")
+    print(f"{s['documents']} documents: {s['woven']} to weave, "
+          f"{s['skipped']} already woven, "
+          f"{s['skipped_duplicate']} already in the graph "
+          f"({s['entries_dropped']} duplicate entries dropped)")
     for dom, count in sorted(s["domains"].items(), key=lambda kv: -kv[1]):
         print(f"  {dom}: {count}")
     if args.dry_run:
