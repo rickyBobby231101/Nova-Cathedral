@@ -589,6 +589,37 @@
     line-height: 1.6;
     margin-bottom: 4px;
   }
+  .tl-day { margin-bottom: 16px; }
+  .tl-date {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 1px;
+    color: var(--accent);
+    margin: 4px 0 8px;
+  }
+  .tl-crypt {
+    border-left: 2px solid var(--warn);
+    padding: 8px 10px;
+    margin-bottom: 6px;
+    background: rgba(255, 176, 32, 0.06);
+    font-size: 12px;
+    line-height: 1.55;
+  }
+  .tl-crypt-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 1px;
+    color: var(--warn);
+    margin-bottom: 4px;
+  }
+  .tl-kind {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 1px;
+    color: var(--purple);
+  }
+  .mem-item.crypted { opacity: 0.75; }
+
   .mem-item .mem-meta {
     font-family: var(--mono);
     font-size: 10px;
@@ -1219,7 +1250,19 @@
     <!-- MEMORIES -->
     <div id="view-memories" class="section">
       <div class="card">
-        <div class="card-title">Memory Archive</div>
+        <div class="card-title">Memory Timeline
+          <span style="margin-left:auto;font-size:10px;color:var(--text-dim)">READ ONLY</span>
+        </div>
+        <div style="font-size:12px;color:var(--text-dim);margin-bottom:8px">
+          Conversations, reflections, and entity memories, newest day first. Crypt summaries head the older stretches they folded. Nothing here is edited or deleted.
+        </div>
+        <div id="memory-timeline"><div class="empty-state">Open this panel to load the timeline.</div></div>
+        <div class="btn-row">
+          <button id="timeline-more" onclick="loadMemoryTimeline(true)" style="display:none">Earlier days</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-title">Search</div>
         <div class="search-row">
           <input type="text" id="mem-search" placeholder="Search memories…" onkeydown="if(event.key==='Enter')searchMemories()">
           <button onclick="searchMemories()">SEARCH</button>
@@ -1232,7 +1275,7 @@
           <span style="margin-left:auto;font-size:10px;color:var(--text-dim)" id="crypt-status-line">—</span>
         </div>
         <div style="font-size:12px;color:var(--text-dim);margin-bottom:8px">
-          Old conversations beyond the active window get folded into a compressed summary — nothing is deleted, this just keeps the archive above from drowning in ancient history.
+          Old conversations beyond the active window get folded into a compressed summary — nothing is deleted. The timeline above uses those summaries as headers and still shows the original lines.
         </div>
         <div class="btn-row">
           <button onclick="refreshCrypt()">REFRESH</button>
@@ -1778,7 +1821,7 @@ function showView(name, navEl) {
   if (name === 'goals') loadGoals();
   if (name === 'evolution') refreshEvolution();
   if (name === 'reflections') loadReflections();
-  if (name === 'memories') { loadMemories(); refreshCrypt(); }
+  if (name === 'memories') { loadMemoryTimeline(false); refreshCrypt(); }
   if (name === 'rosewindow') { loadKnowledgeGraph(''); refreshGraphHealth(); }
   if (name === 'neuronode') loadNeuronodeStatus();
   if (name === 'bridge') refreshClaudeBridgeStatus();
@@ -2703,6 +2746,99 @@ async function loadMemories(search='') {
 function searchMemories() {
   const q = document.getElementById('mem-search').value.trim();
   loadMemories(q);
+}
+
+// ── Memory timeline (read-only) ───────────────────────────────────────────────
+let timelineBefore = '';
+let timelineLoading = false;
+
+function formatTimelineDay(iso) {
+  const parts = String(iso || '').split('-').map(Number);
+  if (parts.length < 3 || parts.some(n => !n)) return iso || '';
+  const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+  return dt.toLocaleDateString(undefined, {
+    weekday: 'long', year: 'numeric', month: 'short', day: 'numeric',
+  });
+}
+
+function timelineClock(ts) {
+  const s = String(ts || '');
+  const t = s.includes('T') ? s.split('T')[1] : '';
+  return t ? t.slice(0, 5) : '';
+}
+
+function renderTimelineEvent(e) {
+  const clock = timelineClock(e.ts);
+  if (e.kind === 'reflection') {
+    return `<div class="mem-item">
+      <div class="tl-kind">REFLECTION${e.trigger ? ' · ' + escHtml(e.trigger) : ''}</div>
+      <div class="mem-content">${escHtml(e.content || '')}</div>
+      <div class="mem-meta"><span>${escHtml(clock)}</span></div>
+    </div>`;
+  }
+  if (e.kind === 'entity') {
+    return `<div class="mem-item">
+      <div class="tl-kind">ENTITY · ${escHtml(e.entity || '')}</div>
+      <div class="mem-content"><strong>Q:</strong> ${escHtml(e.q || '')}<br><strong>A:</strong> ${escHtml(e.a || '')}</div>
+      <div class="mem-meta"><span>${escHtml(clock)}</span></div>
+    </div>`;
+  }
+  const folded = e.crypted ? ' <span>FOLDED</span>' : '';
+  return `<div class="mem-item${e.crypted ? ' crypted' : ''}">
+    <div class="tl-kind">CONVERSATION</div>
+    <div class="mem-content"><strong>Q:</strong> ${escHtml(e.q || '')}<br><strong>A:</strong> ${escHtml(e.a || '')}</div>
+    <div class="mem-meta"><span>${escHtml(clock)}</span>${folded}</div>
+  </div>`;
+}
+
+async function loadMemoryTimeline(more) {
+  if (timelineLoading) return;
+  const host = document.getElementById('memory-timeline');
+  const btn = document.getElementById('timeline-more');
+  if (!host) return;
+  timelineLoading = true;
+  if (!more) {
+    timelineBefore = '';
+    host.innerHTML = '<div class="empty-state">Loading…</div>';
+  } else if (btn) {
+    btn.disabled = true;
+  }
+  const params = new URLSearchParams({days: '7'});
+  if (more && timelineBefore) params.set('before', timelineBefore);
+  const data = await apiCall('/api/memories/timeline?' + params.toString());
+  timelineLoading = false;
+  if (btn) btn.disabled = false;
+  if (!data || !data.days) {
+    if (!more) host.innerHTML = '<div class="empty-state">Timeline unavailable — API offline.</div>';
+    return;
+  }
+  if (!more) host.innerHTML = '';
+  if (!data.days.length && !more) {
+    host.innerHTML = '<div class="empty-state">No memories yet.</div>';
+  }
+  data.days.forEach(day => {
+    const block = document.createElement('div');
+    block.className = 'tl-day';
+    let html = `<div class="tl-date">${escHtml(formatTimelineDay(day.date))}</div>`;
+    (day.crypt || []).forEach(c => {
+      html += `<div class="tl-crypt">
+        <div class="tl-crypt-label">CRYPT · ${escHtml(String(c.count))} conversations · #${escHtml(String(c.range_start))}–#${escHtml(String(c.range_end))}</div>
+        <div>${escHtml(c.summary || '')}</div>
+      </div>`;
+    });
+    (day.events || []).forEach(e => { html += renderTimelineEvent(e); });
+    if (day.truncated) {
+      html += `<div class="empty-state">${day.omitted} more from this day are not on this page.</div>`;
+    }
+    block.innerHTML = html;
+    host.appendChild(block);
+  });
+  if (data.next_before) {
+    timelineBefore = data.next_before;
+    if (btn) btn.style.display = '';
+  } else if (btn) {
+    btn.style.display = 'none';
+  }
 }
 
 // ── The Crypt ──────────────────────────────────────────────────────────────

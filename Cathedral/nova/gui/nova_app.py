@@ -536,6 +536,16 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
         # Nova's real, persistent memory (daemon-backed) — not the GUI's own
         # session-local chat history, which only ever held what was said
         # through this GUI process and vanished on restart.
+        if path == "/api/memories/timeline":
+            before = qs.get("before", [""])[0]
+            try:
+                days = int(qs.get("days", ["7"])[0])
+            except ValueError:
+                days = 7
+            result = _daemon_call("memory_timeline", timeout=8.0,
+                                  before=before, days=days)
+            return result or {"days": [], "next_before": None}
+
         if path == "/api/memories":
             search = qs.get("search", [""])[0]
             result = (_daemon_call("recall", timeout=5.0, query=search, n=50) if search

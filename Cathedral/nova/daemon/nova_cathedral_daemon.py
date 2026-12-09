@@ -3468,6 +3468,145 @@ class NovaConsciousness:
             for r in rows
         ]
 
+    # A day of conversation on this machine is not thousands of rows, but one
+    # runaway exchange should not make the timeline payload unbounded. The
+    # rows stay in the database; this only limits what one page returns.
+    _TIMELINE_PER_DAY = 40
+
+    def memory_timeline(self, before: str = "", days: int = 7) -> dict:
+        """Conversations, reflections, and entity memories grouped by day.
+
+        Newest day first. `before` is a YYYY-MM-DD cursor: the page contains
+        only days strictly older than that, so the client can ask for the
+        next stretch without overlap. Crypt summaries are attached as headers
+        on any day in the page whose conversations fall inside that entry's
+        id range. Read-only — nothing here is updated, folded, or deleted.
+        """
+        try:
+            days = int(days)
+        except (TypeError, ValueError):
+            days = 7
+        days = max(1, min(days, 31))
+        before = (before or "").strip()[:10]
+
+        with self._db() as con:
+            date_rows = con.execute(
+                """
+                SELECT d FROM (
+                    SELECT substr(timestamp, 1, 10) AS d FROM conversations
+                    UNION
+                    SELECT substr(timestamp, 1, 10) FROM reflections
+                      WHERE superseded_by IS NULL
+                    UNION
+                    SELECT substr(timestamp, 1, 10) FROM entity_memories
+                )
+                WHERE d != '' AND (? = '' OR d < ?)
+                ORDER BY d DESC
+                LIMIT ?
+                """,
+                (before, before, days + 1),
+            ).fetchall()
+            found = [r[0] for r in date_rows]
+            more = len(found) > days
+            dates = found[:days]
+            if not dates:
+                return {"days": [], "next_before": None}
+
+            marks = ",".join("?" * len(dates))
+            convs = con.execute(
+                f"""SELECT id, timestamp, user_message, nova_response,
+                           COALESCE(crypted, 0)
+                    FROM conversations
+                    WHERE substr(timestamp, 1, 10) IN ({marks})
+                    ORDER BY timestamp DESC""",
+                dates,
+            ).fetchall()
+            refs = con.execute(
+                f"""SELECT id, timestamp, trigger, content
+                    FROM reflections
+                    WHERE superseded_by IS NULL
+                      AND substr(timestamp, 1, 10) IN ({marks})
+                    ORDER BY timestamp DESC""",
+                dates,
+            ).fetchall()
+            ents = con.execute(
+                f"""SELECT id, timestamp, entity, question, answer
+                    FROM entity_memories
+                    WHERE substr(timestamp, 1, 10) IN ({marks})
+                    ORDER BY timestamp DESC""",
+                dates,
+            ).fetchall()
+            crypts = con.execute(
+                """SELECT id, range_start, range_end, count, summary
+                   FROM crypt_entries ORDER BY range_start"""
+            ).fetchall()
+
+        by_day = {d: {"date": d, "crypt": [], "events": []} for d in dates}
+        conv_ids_by_day = {d: [] for d in dates}
+        for cid, ts, question, answer, crypted in convs:
+            day = (ts or "")[:10]
+            if day not in by_day:
+                continue
+            conv_ids_by_day[day].append(cid)
+            by_day[day]["events"].append({
+                "kind": "conversation",
+                "id": cid,
+                "ts": ts,
+                "q": question,
+                "a": answer,
+                "crypted": bool(crypted),
+            })
+        for rid, ts, trigger, content in refs:
+            day = (ts or "")[:10]
+            if day not in by_day:
+                continue
+            by_day[day]["events"].append({
+                "kind": "reflection",
+                "id": rid,
+                "ts": ts,
+                "trigger": trigger or "",
+                "content": content,
+            })
+        for eid, ts, entity, question, answer in ents:
+            day = (ts or "")[:10]
+            if day not in by_day:
+                continue
+            by_day[day]["events"].append({
+                "kind": "entity",
+                "id": eid,
+                "ts": ts,
+                "entity": entity,
+                "q": question,
+                "a": answer,
+            })
+
+        for crypt_id, start, end, count, summary in crypts:
+            header = {
+                "id": crypt_id,
+                "range_start": start,
+                "range_end": end,
+                "count": count,
+                "summary": summary,
+            }
+            for day, ids in conv_ids_by_day.items():
+                if any(start <= cid <= end for cid in ids):
+                    by_day[day]["crypt"].append(header)
+
+        cap = self._TIMELINE_PER_DAY
+        out = []
+        for day in dates:
+            events = sorted(by_day[day]["events"],
+                            key=lambda e: e.get("ts") or "", reverse=True)
+            omitted = max(0, len(events) - cap)
+            out.append({
+                "date": day,
+                "crypt": by_day[day]["crypt"],
+                "events": events[:cap],
+                "truncated": omitted > 0,
+                "omitted": omitted,
+            })
+        return {"days": out, "next_before": dates[-1] if more else None}
+
     # ── autonomous evolution ──────────────────────────────────────────────────
 
     async def autonomous_evolution_cycle(self):
@@ -5882,6 +6021,13 @@ class NovaConsciousness:
         elif cmd == "memories":
             return {"memories": self.recall_memories(n=int(d.get("n", 10)))}
 
+        elif cmd == "memory_timeline":
+            try:
+                days = int(d.get("days", 7))
+            except (TypeError, ValueError):
+                days = 7
+            return self.memory_timeline(before=d.get("before", ""), days=days)
+
         # ── cathedral vitals — one unified self-report ──────────────────────────
         elif cmd == "cathedral_vitals":
             return self.cathedral_vitals()
@@ -6030,7 +6176,7 @@ class NovaConsciousness:
                     "reflections", "reasoning_on", "reasoning_off", "speak",
                     "save", "oracle", "pipeline", "evolution", "entities", "recall",
                     "correct_reflection", "reflection_history",
-                    "memories", "resonance", "ritual_on", "ritual_off",
+                    "memories", "memory_timeline", "resonance", "ritual_on", "ritual_off",
                     "clear_session", "shutdown",
                     # the crypt
                     "crypt_status", "crypt_entries", "crypt_run",
