@@ -139,7 +139,21 @@ def test_seed_skips_fragments_and_respects_length_cap():
 
 # ── availability ─────────────────────────────────────────────────────────
 def test_availability_names_the_missing_piece(monkeypatch, tmp_path):
-    monkeypatch.setattr(dream, "CHECKPOINT", tmp_path / "nope.pt")
+    """The checkpoint is the piece this test names.
+
+    available() checks the neuronode directory, its venv, and generate.py
+    first. On a machine that has no ~/neuronode those win, and the assertion
+    never reaches the checkpoint. Supply the earlier pieces so the missing
+    checkpoint is what gets reported.
+    """
+    root = tmp_path / "neuronode"
+    (root / ".venv" / "bin").mkdir(parents=True)
+    (root / ".venv" / "bin" / "python").write_text("", encoding="utf-8")
+    (root / "generate.py").write_text("", encoding="utf-8")
+    monkeypatch.setattr(dream, "NEURONODE_DIR", root)
+    monkeypatch.setattr(dream, "VENV_PYTHON", root / ".venv" / "bin" / "python")
+    monkeypatch.setattr(dream, "GENERATE_PY", root / "generate.py")
+    monkeypatch.setattr(dream, "CHECKPOINT", root / "checkpoints" / "nope.pt")
     state = dream.available()
     assert state["available"] is False
     assert "trained checkpoint" in state["reason"]

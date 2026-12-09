@@ -1,0 +1,5 @@
+# What the daemon imports on every start. The window uses the system GTK
+# libraries (python3-gi, gir1.2-gtk-3.0, gir1.2-webkit2-4.1), which are not
+# pip packages. Voice is a system command: piper or espeak-ng.
+PyYAML>=6
+psutil>=5.9

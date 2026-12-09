@@ -1,0 +1,19 @@
+# Rewritten by install.sh. Closing the window exits cleanly and stays closed.
+[Unit]
+Description=Nova Cathedral window
+After=graphical-session.target nova-cathedral.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+Nice=10
+WorkingDirectory=@NOVA_ROOT@
+ExecStart=@NOVA_PYTHON@ @NOVA_ROOT@/Cathedral/nova/gui/nova_app.py
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-%h/.config/nova-cathedral/env
+Restart=no
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=graphical-session.target

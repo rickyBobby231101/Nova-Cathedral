@@ -1,3 +1,6 @@
+# Older identity note (observer, guardian, mythos). The daemon does not read
+# this file. The model and traits it loads are in system/config/nova_foundation.yaml,
+# unless ~/cathedral/nova_foundation.yaml exists, which wins.
 cathedral:
   awakening_time: '2025-05-29T20:49:54.629294'
   dragon_guardian: Tillagon
