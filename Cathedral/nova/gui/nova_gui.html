@@ -291,6 +291,21 @@
   button.warn   { border-color: var(--warn); color: var(--warn); }
   button.sm     { padding: 5px 10px; font-size: 10px; }
 
+  .kg-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .kg-swatch {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-right: 6px;
+    vertical-align: middle;
+  }
+
   .btn-row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 
   /* ── Inputs ── */
@@ -1512,6 +1527,10 @@
         <div id="kg-domain-filter" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px">
           <button class="sm green" onclick="loadKnowledgeGraph('')">ALL</button>
         </div>
+        <div id="kg-source-legend" class="kg-legend">
+          <button type="button" class="sm" id="kg-color-toggle" onclick="toggleKgColorMode()">Color by who wrote it</button>
+          <span id="kg-bucket-legend" style="display:contents"></span>
+        </div>
         <div style="position:relative;flex:1;min-height:420px;background:#050a0f;border:1px solid #0d2030;border-radius:4px;overflow:hidden">
           <svg id="kg-svg" width="100%" height="100%" style="display:block;min-height:420px"></svg>
           <div id="kg-empty" style="display:none;position:absolute;left:0;right:0;bottom:8px;text-align:center;color:var(--text-dim);font-family:var(--mono);font-size:12px">
@@ -1522,8 +1541,9 @@
         <div id="kg-node-detail" style="display:none;padding:10px;background:#080e18;border:1px solid #0d2030;border-radius:4px">
           <div style="font-family:var(--mono);font-size:10px;color:var(--text-dim);letter-spacing:2px;margin-bottom:4px">NODE DETAIL</div>
           <div style="font-size:13px;color:var(--accent);margin-bottom:2px" id="kg-node-title">—</div>
-          <div style="font-size:10px;color:var(--purple);font-family:var(--mono);margin-bottom:6px" id="kg-node-domain">—</div>
-          <div style="font-size:12px;color:var(--text);white-space:pre-wrap;max-height:80px;overflow-y:auto" id="kg-node-content">—</div>
+          <div style="font-size:10px;color:var(--purple);font-family:var(--mono);margin-bottom:4px" id="kg-node-domain">—</div>
+          <div style="font-size:11px;font-family:var(--mono);margin-bottom:6px" id="kg-node-source">—</div>
+          <div style="font-size:12px;color:var(--text);white-space:pre-wrap;max-height:220px;overflow-y:auto" id="kg-node-content">—</div>
         </div>
         <!-- Add knowledge form -->
         <div style="padding:10px;background:#080e18;border:1px solid #0d2030;border-radius:4px">
@@ -3472,6 +3492,25 @@ function spectrumColors(n) {
 }
 
 let kgNodes = [], kgEdges = [], kgSelectedNode = null, kgDomainFilter = '', kgHarmony = 0.5;
+let kgBuckets = [];
+let kgBucketFilter = '';
+let kgColorBy = 'domain';
+
+// Roundel colors when the window is painted by who wrote the note.
+// Domain petals keep their spectrum either way — the glass is the subject,
+// the roundel is the writer.
+const BUCKET_COLOR = {
+  owner: '#e8c56b',
+  nova:  '#b06aff',
+  dream: '#5ec8d8',
+  other: '#8aa0b4',
+};
+const BUCKET_LABEL = {
+  owner: 'Your notes & imports',
+  nova:  "Nova's research",
+  dream: 'Dreams & neuronode',
+  other: 'Other',
+};
 
 async function loadKnowledgeGraph(domain = '') {
   kgDomainFilter = domain;
@@ -3488,12 +3527,54 @@ async function loadKnowledgeGraph(domain = '') {
   if (empty) empty.style.display = data.nodes.length ? 'none' : 'flex';
   kgNodes = data.nodes || [];
   kgEdges = data.edges || [];
+  kgBuckets = data.buckets || [];
   if (data.harmony != null) kgHarmony = data.harmony;
   document.getElementById('kg-node-count').textContent = data.truncated
     ? `${kgNodes.length} of ${data.total_nodes} nodes (showing most recent)`
     : `${kgNodes.length} nodes`;
+  renderBucketLegend();
   renderKnowledgeGraph();
   loadKnowledgeDomains();
+}
+
+function renderBucketLegend() {
+  const host = document.getElementById('kg-bucket-legend');
+  if (!host) return;
+  const counts = {};
+  kgNodes.forEach(n => {
+    const id = BUCKET_COLOR[n.bucket] ? n.bucket : 'other';
+    counts[id] = (counts[id] || 0) + 1;
+  });
+  const listed = kgBuckets.length
+    ? kgBuckets
+    : Object.keys(BUCKET_LABEL).map(id => ({id, label: BUCKET_LABEL[id], count: counts[id] || 0}));
+  host.innerHTML = listed.map(b => {
+    if (!BUCKET_COLOR[b.id]) return '';
+    const on = kgBucketFilter === b.id;
+    const col = BUCKET_COLOR[b.id];
+    const n = (typeof b.count === 'number') ? b.count : (counts[b.id] || 0);
+    return `<button type="button" class="sm kg-bucket${on ? ' green' : ''}" `
+      + `onclick="toggleKgBucket('${b.id}')">`
+      + `<span class="kg-swatch" style="background:${col}"></span>`
+      + `${escHtml(b.label || BUCKET_LABEL[b.id])} (${n})</button>`;
+  }).join('');
+}
+
+function toggleKgBucket(id) {
+  if (!BUCKET_COLOR[id]) return;
+  kgBucketFilter = kgBucketFilter === id ? '' : id;
+  renderBucketLegend();
+  renderKnowledgeGraph();
+}
+
+function toggleKgColorMode() {
+  kgColorBy = kgColorBy === 'bucket' ? 'domain' : 'bucket';
+  const btn = document.getElementById('kg-color-toggle');
+  if (btn) {
+    btn.textContent = kgColorBy === 'bucket' ? 'Color by domain' : 'Color by who wrote it';
+    btn.classList.toggle('green', kgColorBy === 'bucket');
+  }
+  renderKnowledgeGraph();
 }
 
 async function loadKnowledgeDomains() {
@@ -3605,10 +3686,11 @@ function renderRoseWindow(svg, nodes, edges, opts = {}) {
         const at = ringCount === 1 ? 0.5 : posInRing / (ringCount - 1);
         const angle = theta + (at - 0.5) * halfW * 1.7;
         const [nx, ny] = P(r0 + rt * (r1 - r0), angle);
+        const bucket = BUCKET_COLOR[n.bucket] ? n.bucket : 'other';
         n._x = nx; n._y = ny;
-        n._color = col;
+        n._color = (opts.colorBy === 'bucket') ? BUCKET_COLOR[bucket] : col;
         n._r = Math.max(3.5, Math.min(13, 5.5 + (n.weight || 1) * 2.5)) * (compact ? 0.85 : 1) * rScale;
-        n._dim = dimmed;
+        n._dim = dimmed || (opts.bucketFilter && bucket !== opts.bucketFilter);
         n._hideLabel = crowded;
       });
     }
@@ -3670,6 +3752,8 @@ function renderKnowledgeGraph() {
     harmony:  kgHarmony,
     selected: kgSelectedNode,
     filter:   kgDomainFilter,
+    bucketFilter: kgBucketFilter,
+    colorBy:  kgColorBy,
   });
   renderRoseHero();
 }
@@ -3681,16 +3765,42 @@ function renderRoseHero() {
   });
 }
 
-function selectKgNode(id) {
+function bucketCaption(node) {
+  const id = BUCKET_COLOR[node.bucket] ? node.bucket : 'other';
+  const fromList = (kgBuckets.find(b => b.id === id) || {}).label;
+  const label = fromList || BUCKET_LABEL[id] || 'Other';
+  const source = node.source ? node.source : 'unspecified';
+  return {id, label, source};
+}
+
+async function selectKgNode(id) {
   kgSelectedNode = kgNodes.find(n => n.id === id) || null;
   renderKnowledgeGraph();
   const panel = document.getElementById('kg-node-detail');
   if (!panel) return;
   if (!kgSelectedNode) { panel.style.display = 'none'; return; }
   panel.style.display = 'block';
-  document.getElementById('kg-node-title').textContent   = kgSelectedNode.label   || '—';
-  document.getElementById('kg-node-domain').textContent  = kgSelectedNode.domain  || '—';
-  document.getElementById('kg-node-content').textContent = kgSelectedNode.content || '—';
+  const cap = bucketCaption(kgSelectedNode);
+  document.getElementById('kg-node-title').textContent  = kgSelectedNode.label  || '—';
+  document.getElementById('kg-node-domain').textContent = kgSelectedNode.domain || '—';
+  const sourceEl = document.getElementById('kg-node-source');
+  sourceEl.textContent = `${cap.label} · ${cap.source}`;
+  sourceEl.style.color = BUCKET_COLOR[cap.id];
+  const body = document.getElementById('kg-node-content');
+  body.textContent = kgSelectedNode.content || '—';
+  // The graph payload carries a short preview. The note itself lives on the
+  // node, so a click reads it back in full along with the source.
+  const full = await apiCall(`/api/knowledge/node?id=${encodeURIComponent(id)}`);
+  if (!kgSelectedNode || kgSelectedNode.id !== id) return;
+  if (full && full.content) {
+    body.textContent = full.content;
+    if (full.source) kgSelectedNode.source = full.source;
+    if (full.bucket && BUCKET_COLOR[full.bucket]) kgSelectedNode.bucket = full.bucket;
+    const again = bucketCaption(kgSelectedNode);
+    const named = full.bucket_label || again.label;
+    sourceEl.textContent = `${named} · ${again.source}`;
+    sourceEl.style.color = BUCKET_COLOR[again.id];
+  }
 }
 
 async function addKnowledge() {

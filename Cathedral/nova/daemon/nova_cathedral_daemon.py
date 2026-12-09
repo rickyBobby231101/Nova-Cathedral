@@ -2842,15 +2842,23 @@ class NovaConsciousness:
             total_nodes = con.execute(count_q, count_params).fetchone()[0]
             total_edges = con.execute("SELECT COUNT(*) FROM knowledge_edges").fetchone()[0]
 
-            q = "SELECT id, domain, label, content, weight FROM knowledge_nodes"
+            q = ("SELECT id, domain, label, content, weight, source "
+                 "FROM knowledge_nodes")
             params: list = []
             if domain:
                 q += " WHERE domain=?"; params.append(domain)
             q += " ORDER BY created DESC LIMIT ?"
             params.append(limit)
-            nodes = [{"id": r[0], "domain": r[1], "label": r[2],
-                      "content": r[3][:200], "weight": r[4]}
-                     for r in con.execute(q, params).fetchall()]
+            nodes = []
+            for r in con.execute(q, params).fetchall():
+                text = r[3] or ""
+                nodes.append({
+                    "id": r[0], "domain": r[1], "label": r[2],
+                    "content": text[:200], "weight": r[4],
+                    "source": r[5] or "",
+                    "bucket": _prov.source_bucket(r[5]),
+                    "content_truncated": len(text) > 200,
+                })
             node_ids = {n["id"] for n in nodes}
             edges = [{"from": r[0], "to": r[1], "strength": r[2], "resonance": r[3]}
                      for r in con.execute(
@@ -2858,7 +2866,13 @@ class NovaConsciousness:
                      ).fetchall()
                      if r[0] in node_ids and r[1] in node_ids]
         domains = list({n["domain"] for n in nodes})
+        counts = {}
+        for n in nodes:
+            counts[n["bucket"]] = counts.get(n["bucket"], 0) + 1
+        buckets = [{"id": b, "label": _prov.BUCKET_LABEL[b],
+                    "count": counts.get(b, 0)} for b in _prov.BUCKETS]
         return {"nodes": nodes, "edges": edges, "domains": domains,
+                "buckets": buckets,
                 "harmony": self.harmony_score,
                 "total_nodes": total_nodes, "total_edges": total_edges,
                 "truncated": len(nodes) < total_nodes}
@@ -5049,8 +5063,11 @@ class NovaConsciousness:
                 ).fetchone()
             if not row:
                 return {"error": f"no knowledge node with id {node_id}"}
+            bucket = _prov.source_bucket(row[4])
             return {"id": row[0], "domain": row[1], "label": row[2], "content": row[3],
-                    "source": row[4], "weight": row[5], "created": row[6]}
+                    "source": row[4], "weight": row[5], "created": row[6],
+                    "bucket": bucket,
+                    "bucket_label": _prov.BUCKET_LABEL[bucket]}
 
         # ── full system access ────────────────────────────────────────────────
         elif cmd == "shell":
