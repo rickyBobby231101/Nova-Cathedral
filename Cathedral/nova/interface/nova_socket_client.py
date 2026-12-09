@@ -8,13 +8,17 @@ import socket
 import json
 import sys
 import argparse
+from pathlib import Path
 from typing import Dict, Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "modules"))
+from socket_path import nova_socket_path
 
 class NovaSocketClient:
     """Client for communicating with Nova Cathedral daemon"""
     
-    def __init__(self, socket_path="/tmp/nova_socket"):
-        self.socket_path = socket_path
+    def __init__(self, socket_path=None):
+        self.socket_path = socket_path or nova_socket_path()
     
     def send_command(self, command: str, **kwargs) -> str:
         """Send command to Nova daemon via Unix socket"""
@@ -97,8 +101,9 @@ Examples:
     
     parser.add_argument('command', help='Command to send to Nova daemon')
     parser.add_argument('args', nargs='*', help='Additional arguments')
-    parser.add_argument('--socket', default='/tmp/nova_socket', 
-                       help='Path to Nova daemon socket (default: /tmp/nova_socket)')
+    parser.add_argument('--socket', default=None,
+                       help='Path to Nova daemon socket '
+                            '(default: $XDG_RUNTIME_DIR/nova_socket)')
     
     # Special help for no arguments
     if len(sys.argv) == 1:

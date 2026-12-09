@@ -1,11 +1,13 @@
 """
 Contract tests for nova_system — full shell access, deliberately.
 
-`modules/nova_system.py` gives Nova unrestricted `subprocess.run(shell=True)`
-over the socket. That is an accepted risk on this machine, not an oversight,
-so these tests pin the *shape* the daemon destructures rather than arguing
-with the design. What they must not do is exercise the dangerous half for
-real.
+`modules/nova_system.py` gives Nova `subprocess.run(shell=True)` over the
+socket. The command string is an accepted capability of the owning user, not
+an oversight, so these tests pin the *shape* the daemon destructures rather
+than arguing with the design. The working directory is not part of that
+freedom: a cwd that resolves outside the home directory is refused and the
+command is not started. What these tests must not do is exercise the
+dangerous half for real.
 
 **Nothing here kills a process, installs a package, or runs a destructive
 command.** `kill_process` is tested against a patched `os.kill`, never a live

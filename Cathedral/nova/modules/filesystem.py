@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """
-Nova filesystem module — full read/write access to the user's files.
-Nova can read, search, and write files anywhere under the user's home directory.
-Writes outside ~/cathedral/ require explicit allow=True.
+Nova filesystem module — read/write access confined to the user's home.
+
+Reads may touch anything under the home directory. Writes outside
+~/cathedral/ require explicit allow=True. Nothing, allow or not, may
+resolve outside the home directory. Symlinks are followed before the
+check, so a link inside home that points outside it does not escape.
 """
 
 import fnmatch
@@ -41,14 +44,44 @@ TEXT_EXTENSIONS = {
 
 
 def _safe_path(path_str: str) -> Path:
-    """Resolve and validate a path. Returns absolute Path."""
+    """Resolve `path_str` and require the real path to stay inside $HOME.
+
+    This used to expand and resolve only. Callers treated the name as a
+    boundary. It is one now: a path that resolves outside the home directory,
+    including through a symlink, is rejected.
+    """
+    if path_str is None or not str(path_str).strip():
+        raise ValueError("empty path")
     p = Path(path_str).expanduser().resolve()
+    home = HOME.resolve()
+    try:
+        p.relative_to(home)
+    except ValueError as e:
+        raise PermissionError(f"path outside home directory: {p}") from e
     return p
+
+
+def _inside(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def _resolve_user_path(path_str: str):
+    """Return (path, None) or (None, error dict). Never raises."""
+    try:
+        return _safe_path(path_str), None
+    except (PermissionError, ValueError, OSError) as e:
+        return None, {"error": str(e)}
 
 
 def read_file(path: str, max_bytes: int = 80_000) -> dict:
     """Read a file's contents. Returns {path, content, size, lines, truncated}."""
-    p = _safe_path(path)
+    p, err = _resolve_user_path(path)
+    if err:
+        return err
     try:
         if not p.exists():
             return {"error": f"File not found: {p}"}
@@ -85,12 +118,19 @@ def read_file(path: str, max_bytes: int = 80_000) -> dict:
         return {"error": str(e)}
 
 
-def write_file(path: str, content: str, backup: bool = True) -> dict:
+def write_file(path: str, content: str, backup: bool = True,
+               allow: bool = False) -> dict:
     """
     Write content to a file.
     If backup=True, saves a .bak copy before overwriting.
+    Paths outside the home directory are refused. Writes outside
+    ~/cathedral/ are refused unless allow=True.
     """
-    p = _safe_path(path)
+    p, err = _resolve_user_path(path)
+    if err:
+        return err
+    if not allow and not _inside(p, CATHEDRAL):
+        return {"error": f"write outside {CATHEDRAL} requires allow=True"}
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
         if backup and p.exists():
@@ -114,7 +154,9 @@ def list_dir(path: str = "~", pattern: str = "*",
     List directory contents.
     Returns {path, entries: [{name, type, size, modified}]}
     """
-    p = _safe_path(path)
+    p, err = _resolve_user_path(path)
+    if err:
+        return err
     if not p.exists():
         return {"error": f"Path not found: {p}"}
     if not p.is_dir():
@@ -159,7 +201,9 @@ def search_files(pattern: str, root: str = "~",
     Find files matching a glob pattern under root.
     pattern examples: '*.py', '**/*.yaml', 'nova_*'
     """
-    r = _safe_path(root)
+    r, err = _resolve_user_path(root)
+    if err:
+        return err
     if not r.exists():
         return {"error": f"Root not found: {r}"}
 
@@ -194,7 +238,9 @@ def grep_files(query: str, root: str = "~",
     Search file contents for a pattern/keyword.
     Returns matching lines with file path and line number.
     """
-    r = _safe_path(root)
+    r, err = _resolve_user_path(root)
+    if err:
+        return err
     exts = set(extensions or list(TEXT_EXTENSIONS))
     flags = 0 if case_sensitive else re.IGNORECASE
     try:
@@ -233,7 +279,9 @@ def grep_files(query: str, root: str = "~",
 
 def get_info(path: str) -> dict:
     """Get detailed metadata about a file or directory."""
-    p = _safe_path(path)
+    p, err = _resolve_user_path(path)
+    if err:
+        return err
     if not p.exists():
         return {"error": f"Not found: {p}"}
     try:
