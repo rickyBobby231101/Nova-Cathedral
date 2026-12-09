@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Nova Cathedral
+Comment=Open the Nova Cathedral window
+Exec=@NOVA_PYTHON@ @NOVA_ROOT@/Cathedral/nova/gui/nova_app.py
+Terminal=false
+Categories=Utility;
+StartupNotify=true

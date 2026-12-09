@@ -1,0 +1,21 @@
+# Rewritten by install.sh. Put keys in ~/.config/nova-cathedral/env.
+[Unit]
+Description=Nova Cathedral daemon
+After=network.target
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+Nice=10
+WorkingDirectory=@NOVA_ROOT@
+ExecStart=@NOVA_PYTHON@ @NOVA_ROOT@/Cathedral/nova/daemon/nova_cathedral_daemon.py
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-%h/.config/nova-cathedral/env
+Restart=always
+RestartSec=30
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

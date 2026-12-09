@@ -1,0 +1,5 @@
+# Web search. Missing packages do not stop Nova; the search command reports
+# that they are absent. duckduckgo-search is imported as duckduckgo_search,
+# with ddgs tried first.
+duckduckgo-search
+beautifulsoup4

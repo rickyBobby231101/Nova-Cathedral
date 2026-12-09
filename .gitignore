@@ -24,15 +24,15 @@ _archive/opt_nova_backup_20260731/nova/venv/
 Cathedral/cathedral/
 Cathedral/_archive/
 
-# System files
-*.service
-*.desktop
-*.json
+# Runtime data. JSON, service, and desktop files elsewhere in the tree are
+# meant to be committed (the user units, mythos manifests). A blanket
+# *.json / *.service / *.desktop rule hid the unit the laptop actually runs.
 *.db
 *.odt
 *.DS_Store
 .env
 *.env
+build.log
 
 # Gemini CLI's own working files. CLAUDE.md is tracked because it documents
 # the architecture for anyone reading the repo; these are one operator's tool

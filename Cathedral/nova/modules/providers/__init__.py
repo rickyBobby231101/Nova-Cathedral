@@ -9,7 +9,8 @@ evolution loop runs every 10 minutes; wiring cloud providers into it would
 spend money unattended and let models talk to each other without the Observer
 initiating. `claude_bridge.py` states the same rule in its own docstring:
 "nothing here should run silently or on a timer." This package is imported by
-the CLI only, and tests/test_providers_not_autonomous.py pins that.
+the CLI and the desktop window's ensemble (a person starts both), and
+tests/test_providers_not_autonomous.py pins that the daemon does not.
 """
 
 import sys
