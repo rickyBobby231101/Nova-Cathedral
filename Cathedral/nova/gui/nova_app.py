@@ -575,6 +575,28 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
             result = _daemon_call("eyemoeba_motifs", timeout=5.0, n=20)
             return result or {"motifs": []}
 
+        if path == "/api/eyemoeba/gallery":
+            sort = qs.get("sort", ["resonance"])[0]
+            try:
+                limit = int(qs.get("limit", ["48"])[0])
+                offset = int(qs.get("offset", ["0"])[0])
+            except ValueError:
+                limit, offset = 48, 0
+            result = _daemon_call("eyemoeba_gallery", timeout=8.0,
+                                  sort=sort, limit=limit, offset=offset)
+            return result or {"motifs": [], "total": 0,
+                              "pattern_traces": {"count": 0}}
+
+        if path == "/api/eyemoeba/motif":
+            term = qs.get("term", [""])[0]
+            try:
+                limit = int(qs.get("limit", ["24"])[0])
+            except ValueError:
+                limit = 24
+            result = _daemon_call("eyemoeba_motif", timeout=5.0,
+                                  term=term, limit=limit)
+            return result or {"error": "daemon unreachable"}
+
         # ── the seats as one instrument ───────────────────────────────────────
         if path == "/api/ensemble/start" and method == "POST":
             if _ensemble is None:

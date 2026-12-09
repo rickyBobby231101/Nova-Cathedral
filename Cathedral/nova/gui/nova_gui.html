@@ -620,6 +620,29 @@
   }
   .mem-item.crypted { opacity: 0.75; }
 
+  .motif-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 8px;
+  }
+  .motif-card {
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    padding: 10px 12px;
+    cursor: pointer;
+  }
+  .motif-card:hover { border-color: var(--accent); }
+  .motif-word {
+    font-family: var(--mono);
+    color: var(--accent);
+    font-size: 14px;
+    letter-spacing: 1px;
+  }
+  .motif-domains { font-size: 12px; color: var(--text); margin: 4px 0; line-height: 1.4; }
+  .motif-meta { font-family: var(--mono); font-size: 10px; color: var(--text-dim); }
+  .motif-card.earlier { opacity: 0.72; }
+
   .mem-item .mem-meta {
     font-family: var(--mono);
     font-size: 10px;
@@ -853,6 +876,9 @@
     <div class="nav-section" style="margin-top:10px">Consciousness</div>
     <div class="nav-item" onclick="showView('rosewindow',this)">
         <span class="icon">◈</span> Rose Window
+    </div>
+    <div class="nav-item" onclick="showView('motifs',this)">
+        <span class="icon">✧</span> Motifs
     </div>
     <div class="nav-item" onclick="showView('chapel',this)">
       <span class="icon">✦</span> Entity Chapel
@@ -1124,7 +1150,8 @@
         <div id="eyemoeba-motifs-panel" style="display:none;margin-top:12px">
           <div class="e-label" style="display:flex;align-items:center;gap:8px">
             DETECTED PATTERNS — real cross-domain analysis
-            <button onclick="eyemoebaScan()" style="margin-left:auto;font-size:10px;padding:2px 8px">SCAN NOW</button>
+            <button onclick="gotoView('motifs')" style="margin-left:auto;font-size:10px;padding:2px 8px">GALLERY</button>
+            <button onclick="eyemoebaScan()" style="font-size:10px;padding:2px 8px">SCAN NOW</button>
           </div>
           <div style="font-size:10px;color:var(--text-dim);margin:2px 0 4px">Click a pattern to have Eyemoeba explain what it means · 💤 to let neuronode dream on it.</div>
           <div id="eyemoeba-motifs-list" style="font-size:12px;line-height:1.7"></div>
@@ -1282,6 +1309,28 @@
           <button onclick="runCryptConsolidate()">COMPRESS NOW</button>
         </div>
         <div id="crypt-list" style="margin-top:10px"><div class="empty-state">Click REFRESH to view crypt entries.</div></div>
+      </div>
+    </div>
+
+    <!-- EYEMOEBA MOTIFS -->
+    <div id="view-motifs" class="section">
+      <div class="card">
+        <div class="card-title">Eyemoeba Motifs
+          <span id="motif-pattern-count" style="margin-left:auto;font-size:10px;color:var(--text-dim)"></span>
+        </div>
+        <div style="font-size:12px;color:var(--text-dim);margin-bottom:8px">
+          Words that crossed domains. Resonance is the flow recorded when the motif was written down. Legacy pattern traces are counted, not listed.
+        </div>
+        <div class="btn-row" style="margin-top:0">
+          <button id="motif-sort-resonance" class="sm green" onclick="loadMotifGallery('resonance')">By resonance</button>
+          <button id="motif-sort-recency" class="sm" onclick="loadMotifGallery('recency')">By recency</button>
+        </div>
+        <div id="motif-constellation" style="margin-top:12px"></div>
+        <div id="motif-cards" class="motif-grid" style="margin-top:12px"></div>
+        <div class="btn-row">
+          <button id="motif-more" onclick="loadMotifGallery('', true)" style="display:none">More motifs</button>
+        </div>
+        <div id="motif-detail" style="display:none;margin-top:12px"></div>
       </div>
     </div>
 
@@ -1823,6 +1872,7 @@ function showView(name, navEl) {
   if (name === 'reflections') loadReflections();
   if (name === 'memories') { loadMemoryTimeline(false); refreshCrypt(); }
   if (name === 'rosewindow') { loadKnowledgeGraph(''); refreshGraphHealth(); }
+  if (name === 'motifs') loadMotifGallery(motifSort);
   if (name === 'neuronode') loadNeuronodeStatus();
   if (name === 'bridge') refreshClaudeBridgeStatus();
   if (name === 'herbal') loadHerbal();
@@ -3995,6 +4045,148 @@ async function weaverRelabel() {
   } else {
     status.textContent = 'Relabel failed: ' + ((data||{}).error || 'offline');
   }
+}
+
+// ── Eyemoeba motif gallery ────────────────────────────────────────────────────
+let motifSort = 'resonance';
+let motifOffset = 0;
+let motifLoading = false;
+
+function motifWhen(ts) {
+  return String(ts || '').replace('T', ' ').slice(0, 16);
+}
+
+function renderMotifConstellation(motifs) {
+  const host = document.getElementById('motif-constellation');
+  if (!host) return;
+  const stars = (motifs || []).slice(0, 12);
+  if (stars.length < 2) { host.innerHTML = ''; return; }
+  const W = 640, H = 260, cx = 320, cy = 130, rx = 250, ry = 88;
+  const pos = stars.map((m, i) => {
+    const a = -Math.PI / 2 + (i * 2 * Math.PI) / stars.length;
+    return {m, x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a)};
+  });
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;background:#050a0f;border:1px solid #0d2030;border-radius:4px">`;
+  let lines = 0;
+  for (let i = 0; i < pos.length; i++) {
+    const di = new Set(pos[i].m.domains || []);
+    for (let j = i + 1; j < pos.length && lines < 24; j++) {
+      if (!(pos[j].m.domains || []).some(d => di.has(d))) continue;
+      lines++;
+      s += `<line x1="${pos[i].x.toFixed(1)}" y1="${pos[i].y.toFixed(1)}" `
+        + `x2="${pos[j].x.toFixed(1)}" y2="${pos[j].y.toFixed(1)}" `
+        + `stroke="#ffd27a" stroke-opacity="0.35" stroke-width="1"/>`;
+    }
+  }
+  pos.forEach(p => {
+    const r = Math.max(4, Math.min(10, 3 + Math.sqrt(p.m.node_count || 1)));
+    s += `<g class="motif-star" data-term="${escHtml(p.m.term)}" style="cursor:pointer">`
+      + `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r.toFixed(1)}" fill="#5ec8d8"/>`
+      + `<text x="${p.x.toFixed(1)}" y="${(p.y + r + 12).toFixed(1)}" text-anchor="middle" `
+      + `fill="#c8dde8" font-size="11" font-family="monospace">${escHtml(p.m.term)}</text></g>`;
+  });
+  s += '</svg>';
+  host.innerHTML = s;
+}
+
+function motifCard(m) {
+  const domains = (m.domains || []).join(' · ');
+  const resonance = (m.resonance == null)
+    ? 'no trace'
+    : `resonance ${Number(m.resonance).toFixed(2)}`;
+  const when = motifWhen(m.last_seen);
+  const earlier = m.current ? '' : ' · earlier scan';
+  return `<div class="motif-card${m.current ? '' : ' earlier'}" data-term="${escHtml(m.term)}">
+    <div class="motif-word">${escHtml(m.term)}</div>
+    <div class="motif-domains">${escHtml(domains)}</div>
+    <div class="motif-meta">${m.node_count} nodes · ${escHtml(resonance)} · ${escHtml(when)}${earlier}</div>
+  </div>`;
+}
+
+function bindMotifClicks(root) {
+  if (!root) return;
+  root.querySelectorAll('[data-term]').forEach(el => {
+    if (el.dataset.bound) return;
+    el.dataset.bound = '1';
+    el.addEventListener('click', () => openMotif(el.dataset.term));
+  });
+}
+
+async function loadMotifGallery(sort, more) {
+  if (motifLoading) return;
+  if (sort) motifSort = sort;
+  const cards = document.getElementById('motif-cards');
+  const btn = document.getElementById('motif-more');
+  if (!cards) return;
+  motifLoading = true;
+  if (!more) {
+    motifOffset = 0;
+    cards.innerHTML = '<div class="empty-state">Loading…</div>';
+  }
+  const byRes = document.getElementById('motif-sort-resonance');
+  const byRec = document.getElementById('motif-sort-recency');
+  if (byRes) byRes.classList.toggle('green', motifSort === 'resonance');
+  if (byRec) byRec.classList.toggle('green', motifSort === 'recency');
+  const data = await apiCall(
+    `/api/eyemoeba/gallery?sort=${encodeURIComponent(motifSort)}&limit=48&offset=${motifOffset}`
+  );
+  motifLoading = false;
+  const note = document.getElementById('motif-pattern-count');
+  if (!data || !Array.isArray(data.motifs)) {
+    if (!more) cards.innerHTML = '<div class="empty-state">Motif gallery unavailable — API offline.</div>';
+    return;
+  }
+  const n = (data.pattern_traces && data.pattern_traces.count) || 0;
+  if (note) note.textContent = n ? `${n} legacy pattern traces, not listed` : '';
+  if (!more) {
+    cards.innerHTML = '';
+    renderMotifConstellation(data.motifs);
+    bindMotifClicks(document.getElementById('motif-constellation'));
+  }
+  if (!data.motifs.length && !more) {
+    cards.innerHTML = '<div class="empty-state">No motifs yet. Eyemoeba records them when a word crosses domains.</div>';
+  }
+  data.motifs.forEach(m => cards.insertAdjacentHTML('beforeend', motifCard(m)));
+  bindMotifClicks(cards);
+  motifOffset += data.motifs.length;
+  if (btn) btn.style.display = (data.total > motifOffset) ? '' : 'none';
+}
+
+async function openMotif(term) {
+  const box = document.getElementById('motif-detail');
+  if (!box || !term) return;
+  box.style.display = 'block';
+  box.innerHTML = `<div class="empty-state">Loading nodes for ${escHtml(term)}…</div>`;
+  const data = await apiCall('/api/eyemoeba/motif?term=' + encodeURIComponent(term));
+  if (!data || data.error) {
+    box.innerHTML = `<div class="empty-state">${escHtml((data && data.error) || 'Could not load this motif.')}</div>`;
+    return;
+  }
+  const domains = (data.domains || []).join(' · ');
+  let html = `<div class="card-title" style="margin-bottom:8px">${escHtml(data.term)} · ${escHtml(domains)}</div>`;
+  if (!data.nodes || !data.nodes.length) {
+    html += '<div class="empty-state">No related nodes are still in the graph.</div>';
+  } else {
+    data.nodes.forEach(n => {
+      html += `<div class="mem-item motif-node" data-node="${Number(n.id)}" style="cursor:pointer">
+        <div class="tl-kind">${escHtml(n.domain || '')}</div>
+        <div class="mem-content"><strong>${escHtml(n.label || '')}</strong><br>${escHtml(n.snippet || '')}</div>
+      </div>`;
+    });
+    if (data.omitted) {
+      html += `<div class="empty-state">${data.omitted} more nodes not shown.</div>`;
+    }
+  }
+  box.innerHTML = html;
+  box.querySelectorAll('.motif-node').forEach(el => {
+    el.addEventListener('click', () => showMotifNode(Number(el.dataset.node)));
+  });
+}
+
+async function showMotifNode(id) {
+  gotoView('rosewindow');
+  if (!kgNodes.find(n => n.id === id)) await loadKnowledgeGraph('');
+  if (kgNodes.find(n => n.id === id)) selectKgNode(id);
 }
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
