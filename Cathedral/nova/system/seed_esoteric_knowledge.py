@@ -22,8 +22,12 @@ Dry run (print, don't send):  python3 seed_esoteric_knowledge.py --dry-run
 import json
 import socket
 import sys
+from pathlib import Path
 
-SOCKET_PATH = "/tmp/nova_socket"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "modules"))
+from socket_path import nova_socket_path
+
+SOCKET_PATH = nova_socket_path()
 
 
 def _send(command: str, **kwargs) -> dict:

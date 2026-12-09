@@ -125,8 +125,13 @@ class AllSeeingCore:
         cp = self.cathedral_path
         checks = {}
 
-        # Socket
-        sock = Path("/tmp/nova_socket")
+        # Socket — same path the daemon binds (owner-only runtime dir).
+        try:
+            from socket_path import nova_socket_path
+            sock = Path(nova_socket_path())
+        except ImportError:
+            xdg = os.environ.get("XDG_RUNTIME_DIR", "").strip()
+            sock = Path(xdg) / "nova_socket" if xdg else Path.home() / ".nova" / "nova_socket"
         checks["socket"] = "alive" if sock.exists() else "missing"
 
         # DB

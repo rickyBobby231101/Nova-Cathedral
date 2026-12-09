@@ -82,6 +82,21 @@ class TestBuilderContract:
         out = builder.read_source("does_not_exist.py")
         assert "error" in out and "content" not in out
 
+    def test_a_path_outside_the_source_tree_is_refused(self, sandbox, tmp_path):
+        """Absolute paths and '..' used to skip the NOVA_ROOT join."""
+        outside = tmp_path / "outside.py"
+        outside.write_text(GOOD)
+        read = builder.read_source(str(outside))
+        assert "error" in read and "content" not in read
+        assert outside.read_text() == GOOD
+
+        written = builder.write_source(str(outside), ALSO_GOOD)
+        assert written["ok"] is False
+        assert outside.read_text() == GOOD
+
+        climbed = builder.write_source("../outside.py", ALSO_GOOD)
+        assert climbed["ok"] is False
+
 
 class TestSyntaxCheckHappensBeforeTheWrite:
     """The single most important property in the module.

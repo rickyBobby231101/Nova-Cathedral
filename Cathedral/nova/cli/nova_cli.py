@@ -40,8 +40,9 @@ import crew                                         # noqa: E402
 import ensemble                                     # noqa: E402
 import playground                                   # noqa: E402
 import providers                                    # noqa: E402
+from socket_path import nova_socket_path               # noqa: E402
 
-SOCKET_PATH = "/tmp/nova_socket"
+SOCKET_PATH = nova_socket_path()
 COUNCIL_DIR = Path.home() / "nova_council"
 SESSIONS_DIR = COUNCIL_DIR / "sessions"
 
@@ -70,7 +71,7 @@ def daemon_command(command: str, timeout: float = 300.0, **kw) -> dict:
         s.close()
         return json.loads(b"".join(chunks).decode())
     except FileNotFoundError:
-        return {"error": "daemon not running (no socket at /tmp/nova_socket)"}
+        return {"error": f"daemon not running (no socket at {SOCKET_PATH})"}
     except ConnectionRefusedError:
         return {"error": "socket exists but nothing is listening"}
     except socket.timeout:

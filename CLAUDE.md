@@ -16,13 +16,23 @@ python3 Cathedral/nova/daemon/nova_cathedral_daemon.py   # daemon
 python3 Cathedral/nova/gui/nova_app.py                    # GUI (desktop)
 ```
 
-### Socket API (daemon must be running at /tmp/nova_socket)
+### Socket API
+
+The command socket is owner-only (mode 0600). It lives at
+`$XDG_RUNTIME_DIR/nova_socket` when that directory is set (systemd user
+services set it), otherwise `/run/user/$UID/nova_socket` or
+`~/.nova/nova_socket`. `NOVA_SOCKET` overrides the path for the daemon and
+every client.
 
 ```bash
-printf '{"command":"status"}\n'                              | socat -t 5   - UNIX-CONNECT:/tmp/nova_socket
-printf '{"command":"system_prompt"}\n'                       | socat -t 5   - UNIX-CONNECT:/tmp/nova_socket
-printf '{"command":"ask","content":"Hello Nova"}\n'          | socat -t 180 - UNIX-CONNECT:/tmp/nova_socket
-printf '{"command":"memories","n":5}\n'                      | socat -t 5   - UNIX-CONNECT:/tmp/nova_socket
+if [ -n "${NOVA_SOCKET:-}" ]; then NOVA_SOCK="$NOVA_SOCKET"
+elif [ -n "${XDG_RUNTIME_DIR:-}" ]; then NOVA_SOCK="$XDG_RUNTIME_DIR/nova_socket"
+elif [ -d "/run/user/$(id -u)" ]; then NOVA_SOCK="/run/user/$(id -u)/nova_socket"
+else NOVA_SOCK="$HOME/.nova/nova_socket"; fi
+printf '{"command":"status"}\n'                              | socat -t 5   - UNIX-CONNECT:"$NOVA_SOCK"
+printf '{"command":"system_prompt"}\n'                       | socat -t 5   - UNIX-CONNECT:"$NOVA_SOCK"
+printf '{"command":"ask","content":"Hello Nova"}\n'          | socat -t 180 - UNIX-CONNECT:"$NOVA_SOCK"
+printf '{"command":"memories","n":5}\n'                      | socat -t 5   - UNIX-CONNECT:"$NOVA_SOCK"
 ```
 
 ### Required environment / config
