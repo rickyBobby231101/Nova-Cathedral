@@ -101,18 +101,20 @@ nova status
 
 **She does not answer.** Ollama has to be running and the model has to be pulled: `ollama list`. The name she is using is the `model:` line in the foundation file from the table.
 
-**Two daemons are fighting.** An older install ran Nova as root. Stop that one so it does not take the socket from the user service:
+**Two daemons are fighting.** An older install ran Nova as root. That unit owns a separate socket the user window cannot open. Stop the system unit only:
 
 ```bash
 sudo systemctl disable --now nova-cathedral
 systemctl --user restart nova-cathedral
 ```
 
-The daemon logs the socket path (`Socket open at ...`). On this code it is `/tmp/nova_socket`. A status check:
+The command socket is owner-only. A user service puts it at `$XDG_RUNTIME_DIR/nova_socket`. The daemon log line `Socket open at` is the path if that is unset: `/run/user/$UID/nova_socket`, then `~/.nova/nova_socket`. `NOVA_SOCKET` overrides it. A status check from the same login:
 
 ```bash
-printf '{"command":"status"}\n' | socat -t 5 - UNIX-CONNECT:/tmp/nova_socket
+printf '{"command":"status"}\n' | socat -t 5 - UNIX-CONNECT:"${XDG_RUNTIME_DIR}/nova_socket"
 ```
+
+The window listens on `127.0.0.1` port 8892. Set `NOVA_GUI_HOST` only if it should listen somewhere else. That opt-in has no login.
 
 **Web search says a package is missing.** `./install.sh` tries to add it. You can also run `.venv/bin/python -m pip install -r requirements-optional.txt`.
 
