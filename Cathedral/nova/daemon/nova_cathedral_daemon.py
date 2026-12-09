@@ -1869,6 +1869,167 @@ class NovaConsciousness:
             for r in rows
         ]
 
+    def _eyemoeba_trace_dir(self) -> Path:
+        return self.cathedral_path / "eyemoeba_traces"
+
+    def _motif_trace_resonance(self) -> dict:
+        """Resonance recorded in motif_*.json, keyed by term.
+
+        pattern_*.json traces are a timestamp, a hash, and a number. They are
+        not motifs and are not read here.
+        """
+        directory = self._eyemoeba_trace_dir()
+        found = {}
+        if not directory.is_dir():
+            return found
+        for path in directory.glob("motif_*.json"):
+            if not path.is_file():
+                continue
+            try:
+                if path.stat().st_size > 65536:
+                    continue
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError, UnicodeError):
+                continue
+            if not isinstance(data, dict):
+                continue
+            motif = data.get("motif") if isinstance(data.get("motif"), dict) else {}
+            term = (motif.get("term") or path.stem[len("motif_"):] or "").strip().lower()
+            resonance = data.get("resonance")
+            if term and isinstance(resonance, (int, float)) and not isinstance(resonance, bool):
+                found[term] = float(resonance)
+        return found
+
+    def _pattern_trace_count(self) -> int:
+        """How many legacy pattern_*.json traces exist. Their contents stay unread."""
+        directory = self._eyemoeba_trace_dir()
+        if not directory.is_dir():
+            return 0
+        return sum(1 for path in directory.glob("pattern_*.json") if path.is_file())
+
+    def eyemoeba_gallery(self, sort: str = "resonance", limit: int = 48,
+                         offset: int = 0) -> dict:
+        """Motifs as a gallery: the word, the domains it bridges, resonance, when seen.
+
+        Resonance comes from the motif trace written when Eyemoeba first
+        recorded it. Motifs with no trace sort last under resonance and still
+        appear. `current` is true for the latest scan — older rows stay,
+        because the table never deletes them, but they are marked as earlier.
+        Read-only.
+        """
+        sort = sort if sort in ("resonance", "recency") else "resonance"
+        try:
+            limit = int(limit)
+            offset = int(offset)
+        except (TypeError, ValueError):
+            limit, offset = 48, 0
+        limit = max(1, min(limit, 200))
+        offset = max(0, offset)
+
+        with self._db(timeout=15) as con:
+            rows = con.execute(
+                "SELECT term, domains, node_count, first_seen, last_seen "
+                "FROM eyemoeba_motifs"
+            ).fetchall()
+            current_seen = con.execute(
+                "SELECT MAX(last_seen) FROM eyemoeba_motifs"
+            ).fetchone()[0]
+
+        traces = self._motif_trace_resonance()
+        motifs = []
+        for term, domains, node_count, first_seen, last_seen in rows:
+            try:
+                doms = json.loads(domains) if domains else []
+            except json.JSONDecodeError:
+                doms = []
+            motifs.append({
+                "term": term,
+                "domains": doms,
+                "node_count": node_count,
+                "first_seen": first_seen,
+                "last_seen": last_seen,
+                "resonance": traces.get((term or "").lower()),
+                "current": bool(current_seen) and last_seen == current_seen,
+            })
+
+        if sort == "recency":
+            motifs.sort(key=lambda m: (m["last_seen"] or "", m["first_seen"] or ""),
+                        reverse=True)
+        else:
+            motifs.sort(key=lambda m: (
+                m["resonance"] is not None,
+                m["resonance"] if m["resonance"] is not None else -1.0,
+                m["last_seen"] or "",
+            ), reverse=True)
+
+        return {
+            "motifs": motifs[offset:offset + limit],
+            "total": len(motifs),
+            "offset": offset,
+            "limit": limit,
+            "sort": sort,
+            "pattern_traces": {"count": self._pattern_trace_count()},
+        }
+
+    def eyemoeba_motif_nodes(self, term: str, limit: int = 24) -> dict:
+        """The knowledge nodes a stored motif bridges. Read-only."""
+        term = (term or "").strip().lower()
+        if not term:
+            return {"error": "missing term"}
+        try:
+            limit = int(limit)
+        except (TypeError, ValueError):
+            limit = 24
+        limit = max(1, min(limit, 60))
+        with self._db(timeout=15) as con:
+            row = con.execute(
+                "SELECT domains, node_ids, node_count, first_seen, last_seen "
+                "FROM eyemoeba_motifs WHERE term=?",
+                (term,),
+            ).fetchone()
+            if not row:
+                return {"error": f"no stored motif '{term}'"}
+            try:
+                domains = json.loads(row[0]) if row[0] else []
+                node_ids = json.loads(row[1]) if row[1] else []
+            except json.JSONDecodeError:
+                domains, node_ids = [], []
+            chosen = []
+            for n in node_ids[:limit]:
+                try:
+                    chosen.append(int(n))
+                except (TypeError, ValueError):
+                    continue
+            by_id = {}
+            if chosen:
+                marks = ",".join("?" * len(chosen))
+                for node in con.execute(
+                    f"SELECT id, domain, label, content FROM knowledge_nodes "
+                    f"WHERE id IN ({marks})",
+                    chosen,
+                ):
+                    by_id[node[0]] = node
+        nodes = []
+        for nid in chosen:
+            node = by_id.get(nid)
+            if not node:
+                continue
+            nodes.append({
+                "id": node[0],
+                "domain": node[1],
+                "label": node[2],
+                "snippet": (node[3] or "")[:180],
+            })
+        return {
+            "term": term,
+            "domains": domains,
+            "node_count": row[2],
+            "first_seen": row[3],
+            "last_seen": row[4],
+            "nodes": nodes,
+            "omitted": max(0, len(node_ids) - limit),
+        }
+
     # Evidence from a handful of domains is enough to say why a motif recurs;
     # more is not more insight, it is only more prompt. Uncapped, the motif
     # "relationships" (49 domains, 98 nodes) built ~19,600 characters of
@@ -2843,15 +3004,23 @@ class NovaConsciousness:
             total_nodes = con.execute(count_q, count_params).fetchone()[0]
             total_edges = con.execute("SELECT COUNT(*) FROM knowledge_edges").fetchone()[0]
 
-            q = "SELECT id, domain, label, content, weight FROM knowledge_nodes"
+            q = ("SELECT id, domain, label, content, weight, source "
+                 "FROM knowledge_nodes")
             params: list = []
             if domain:
                 q += " WHERE domain=?"; params.append(domain)
             q += " ORDER BY created DESC LIMIT ?"
             params.append(limit)
-            nodes = [{"id": r[0], "domain": r[1], "label": r[2],
-                      "content": r[3][:200], "weight": r[4]}
-                     for r in con.execute(q, params).fetchall()]
+            nodes = []
+            for r in con.execute(q, params).fetchall():
+                text = r[3] or ""
+                nodes.append({
+                    "id": r[0], "domain": r[1], "label": r[2],
+                    "content": text[:200], "weight": r[4],
+                    "source": r[5] or "",
+                    "bucket": _prov.source_bucket(r[5]),
+                    "content_truncated": len(text) > 200,
+                })
             node_ids = {n["id"] for n in nodes}
             edges = [{"from": r[0], "to": r[1], "strength": r[2], "resonance": r[3]}
                      for r in con.execute(
@@ -2859,7 +3028,13 @@ class NovaConsciousness:
                      ).fetchall()
                      if r[0] in node_ids and r[1] in node_ids]
         domains = list({n["domain"] for n in nodes})
+        counts = {}
+        for n in nodes:
+            counts[n["bucket"]] = counts.get(n["bucket"], 0) + 1
+        buckets = [{"id": b, "label": _prov.BUCKET_LABEL[b],
+                    "count": counts.get(b, 0)} for b in _prov.BUCKETS]
         return {"nodes": nodes, "edges": edges, "domains": domains,
+                "buckets": buckets,
                 "harmony": self.harmony_score,
                 "total_nodes": total_nodes, "total_edges": total_edges,
                 "truncated": len(nodes) < total_nodes}
@@ -3454,6 +3629,145 @@ class NovaConsciousness:
              "count": r[4], "summary": r[5]}
             for r in rows
         ]
+
+    # A day of conversation on this machine is not thousands of rows, but one
+    # runaway exchange should not make the timeline payload unbounded. The
+    # rows stay in the database; this only limits what one page returns.
+    _TIMELINE_PER_DAY = 40
+
+    def memory_timeline(self, before: str = "", days: int = 7) -> dict:
+        """Conversations, reflections, and entity memories grouped by day.
+
+        Newest day first. `before` is a YYYY-MM-DD cursor: the page contains
+        only days strictly older than that, so the client can ask for the
+        next stretch without overlap. Crypt summaries are attached as headers
+        on any day in the page whose conversations fall inside that entry's
+        id range. Read-only — nothing here is updated, folded, or deleted.
+        """
+        try:
+            days = int(days)
+        except (TypeError, ValueError):
+            days = 7
+        days = max(1, min(days, 31))
+        before = (before or "").strip()[:10]
+
+        with self._db() as con:
+            date_rows = con.execute(
+                """
+                SELECT d FROM (
+                    SELECT substr(timestamp, 1, 10) AS d FROM conversations
+                    UNION
+                    SELECT substr(timestamp, 1, 10) FROM reflections
+                      WHERE superseded_by IS NULL
+                    UNION
+                    SELECT substr(timestamp, 1, 10) FROM entity_memories
+                )
+                WHERE d != '' AND (? = '' OR d < ?)
+                ORDER BY d DESC
+                LIMIT ?
+                """,
+                (before, before, days + 1),
+            ).fetchall()
+            found = [r[0] for r in date_rows]
+            more = len(found) > days
+            dates = found[:days]
+            if not dates:
+                return {"days": [], "next_before": None}
+
+            marks = ",".join("?" * len(dates))
+            convs = con.execute(
+                f"""SELECT id, timestamp, user_message, nova_response,
+                           COALESCE(crypted, 0)
+                    FROM conversations
+                    WHERE substr(timestamp, 1, 10) IN ({marks})
+                    ORDER BY timestamp DESC""",
+                dates,
+            ).fetchall()
+            refs = con.execute(
+                f"""SELECT id, timestamp, trigger, content
+                    FROM reflections
+                    WHERE superseded_by IS NULL
+                      AND substr(timestamp, 1, 10) IN ({marks})
+                    ORDER BY timestamp DESC""",
+                dates,
+            ).fetchall()
+            ents = con.execute(
+                f"""SELECT id, timestamp, entity, question, answer
+                    FROM entity_memories
+                    WHERE substr(timestamp, 1, 10) IN ({marks})
+                    ORDER BY timestamp DESC""",
+                dates,
+            ).fetchall()
+            crypts = con.execute(
+                """SELECT id, range_start, range_end, count, summary
+                   FROM crypt_entries ORDER BY range_start"""
+            ).fetchall()
+
+        by_day = {d: {"date": d, "crypt": [], "events": []} for d in dates}
+        conv_ids_by_day = {d: [] for d in dates}
+        for cid, ts, question, answer, crypted in convs:
+            day = (ts or "")[:10]
+            if day not in by_day:
+                continue
+            conv_ids_by_day[day].append(cid)
+            by_day[day]["events"].append({
+                "kind": "conversation",
+                "id": cid,
+                "ts": ts,
+                "q": question,
+                "a": answer,
+                "crypted": bool(crypted),
+            })
+        for rid, ts, trigger, content in refs:
+            day = (ts or "")[:10]
+            if day not in by_day:
+                continue
+            by_day[day]["events"].append({
+                "kind": "reflection",
+                "id": rid,
+                "ts": ts,
+                "trigger": trigger or "",
+                "content": content,
+            })
+        for eid, ts, entity, question, answer in ents:
+            day = (ts or "")[:10]
+            if day not in by_day:
+                continue
+            by_day[day]["events"].append({
+                "kind": "entity",
+                "id": eid,
+                "ts": ts,
+                "entity": entity,
+                "q": question,
+                "a": answer,
+            })
+
+        for crypt_id, start, end, count, summary in crypts:
+            header = {
+                "id": crypt_id,
+                "range_start": start,
+                "range_end": end,
+                "count": count,
+                "summary": summary,
+            }
+            for day, ids in conv_ids_by_day.items():
+                if any(start <= cid <= end for cid in ids):
+                    by_day[day]["crypt"].append(header)
+
+        cap = self._TIMELINE_PER_DAY
+        out = []
+        for day in dates:
+            events = sorted(by_day[day]["events"],
+                            key=lambda e: e.get("ts") or "", reverse=True)
+            omitted = max(0, len(events) - cap)
+            out.append({
+                "date": day,
+                "crypt": by_day[day]["crypt"],
+                "events": events[:cap],
+                "truncated": omitted > 0,
+                "omitted": omitted,
+            })
+        return {"days": out, "next_before": dates[-1] if more else None}
 
     # ── autonomous evolution ──────────────────────────────────────────────────
 
@@ -5075,8 +5389,11 @@ class NovaConsciousness:
                 ).fetchone()
             if not row:
                 return {"error": f"no knowledge node with id {node_id}"}
+            bucket = _prov.source_bucket(row[4])
             return {"id": row[0], "domain": row[1], "label": row[2], "content": row[3],
-                    "source": row[4], "weight": row[5], "created": row[6]}
+                    "source": row[4], "weight": row[5], "created": row[6],
+                    "bucket": bucket,
+                    "bucket_label": _prov.BUCKET_LABEL[bucket]}
 
         # ── full system access ────────────────────────────────────────────────
         elif cmd == "shell":
@@ -5921,6 +6238,13 @@ class NovaConsciousness:
         elif cmd == "memories":
             return {"memories": self.recall_memories(n=int(d.get("n", 10)))}
 
+        elif cmd == "memory_timeline":
+            try:
+                days = int(d.get("days", 7))
+            except (TypeError, ValueError):
+                days = 7
+            return self.memory_timeline(before=d.get("before", ""), days=days)
+
         # ── cathedral vitals — one unified self-report ──────────────────────────
         elif cmd == "cathedral_vitals":
             return self.cathedral_vitals()
@@ -5992,6 +6316,22 @@ class NovaConsciousness:
         # ── eyemoeba motifs (real cross-domain pattern analysis) ───────────────
         elif cmd == "eyemoeba_motifs":
             return {"motifs": self.eyemoeba_motifs_list(n=int(d.get("n", 20)))}
+
+        elif cmd == "eyemoeba_gallery":
+            try:
+                limit = int(d.get("limit", 48))
+                offset = int(d.get("offset", 0))
+            except (TypeError, ValueError):
+                limit, offset = 48, 0
+            return self.eyemoeba_gallery(
+                sort=d.get("sort", "resonance"), limit=limit, offset=offset)
+
+        elif cmd == "eyemoeba_motif":
+            try:
+                limit = int(d.get("limit", 24))
+            except (TypeError, ValueError):
+                limit = 24
+            return self.eyemoeba_motif_nodes(d.get("term", ""), limit=limit)
 
         elif cmd == "eyemoeba_scan":
             motifs = await asyncio.to_thread(self._eyemoeba_analyze)
@@ -6069,12 +6409,13 @@ class NovaConsciousness:
                     "reflections", "reasoning_on", "reasoning_off", "speak",
                     "save", "oracle", "pipeline", "evolution", "entities", "recall",
                     "correct_reflection", "reflection_history",
-                    "memories", "resonance", "ritual_on", "ritual_off",
+                    "memories", "memory_timeline", "resonance", "ritual_on", "ritual_off",
                     "clear_session", "shutdown",
                     # the crypt
                     "crypt_status", "crypt_entries", "crypt_run",
                     # eyemoeba pattern analysis
-                    "eyemoeba_motifs", "eyemoeba_scan", "eyemoeba_insight",
+                    "eyemoeba_motifs", "eyemoeba_gallery", "eyemoeba_motif",
+                    "eyemoeba_scan", "eyemoeba_insight",
                     # the dream loop
                     "dream_run", "dreams", "dream_status",
                     # entity backing + evolution

@@ -143,6 +143,80 @@ PREFIX_CLASS = {
 }
 
 
+# ── who wrote it, for the rose window ───────────────────────────────────────
+# Provenance classes answer "may this validate a claim?". The window answers
+# a plainer question: whose words are these? Four buckets, named the way a
+# person scanning the glass would group the writers that actually exist.
+#
+#   owner  Chazel's own notes, and the imports he brought in (a corpus, a
+#          feed file, a page, another model's transcript).
+#   nova   Her research and the syntheses made from it, including the Weaver
+#          re-import of that same research.
+#   dream  Neuronode and the dream loop — her own text continued, not researched.
+#   other  Measured artifacts, unnamed writers, anything the lists don't know.
+BUCKET_OWNER = "owner"
+BUCKET_NOVA  = "nova"
+BUCKET_DREAM = "dream"
+BUCKET_OTHER = "other"
+
+BUCKETS = (BUCKET_OWNER, BUCKET_NOVA, BUCKET_DREAM, BUCKET_OTHER)
+
+BUCKET_LABEL = {
+    BUCKET_OWNER: "Your notes & imports",
+    BUCKET_NOVA:  "Nova's research",
+    BUCKET_DREAM: "Dreams & neuronode",
+    BUCKET_OTHER: "Other",
+}
+
+SOURCE_BUCKET = {
+    "chazel":          BUCKET_OWNER,
+    "chazel_taught":   BUCKET_OWNER,
+    "chazel_answered": BUCKET_OWNER,
+    "herbal_corpus":   BUCKET_OWNER,
+    "hand_placed":     BUCKET_OWNER,
+    "web_search":      BUCKET_OWNER,
+    "autonomous":      BUCKET_NOVA,
+    "weaver":          BUCKET_NOVA,
+    "reflect":         BUCKET_NOVA,
+    "eyemoeba":        BUCKET_NOVA,
+    "insight":         BUCKET_NOVA,
+    "council":         BUCKET_NOVA,
+    "code_study":      BUCKET_NOVA,
+    "nova":            BUCKET_NOVA,
+    "neuronode":       BUCKET_DREAM,
+    "dream":           BUCKET_DREAM,
+}
+
+# Longest prefix wins, same rule as provenance. "chazel" is listed so a
+# source like "chazel:notebook" still lands with him; the exact names above
+# are checked first, so "chazel_taught" does not depend on this prefix.
+PREFIX_BUCKET = {
+    "feed:":      BUCKET_OWNER,
+    "chazel":     BUCKET_OWNER,
+    "gemini:":    BUCKET_OWNER,
+    "claude:":    BUCKET_OWNER,
+    "gpt:":       BUCKET_OWNER,
+    "neuronode":  BUCKET_DREAM,
+    "dream":      BUCKET_DREAM,
+}
+
+
+def source_bucket(source: str) -> str:
+    """Which rose-window bucket a knowledge source belongs in.
+
+    Unknown sources are `other`, not `nova`. A writer that has not declared
+    itself should not be painted as her research, and should not be painted
+    as the Observer's either.
+    """
+    s = (source or "").strip().lower()
+    if s in SOURCE_BUCKET:
+        return SOURCE_BUCKET[s]
+    for prefix in sorted(PREFIX_BUCKET, key=len, reverse=True):
+        if s.startswith(prefix):
+            return PREFIX_BUCKET[prefix]
+    return BUCKET_OTHER
+
+
 def classify(source: str) -> str:
     """The provenance class of a source string.
 

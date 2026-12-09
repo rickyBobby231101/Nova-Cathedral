@@ -537,6 +537,16 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
         # Nova's real, persistent memory (daemon-backed) — not the GUI's own
         # session-local chat history, which only ever held what was said
         # through this GUI process and vanished on restart.
+        if path == "/api/memories/timeline":
+            before = qs.get("before", [""])[0]
+            try:
+                days = int(qs.get("days", ["7"])[0])
+            except ValueError:
+                days = 7
+            result = _daemon_call("memory_timeline", timeout=8.0,
+                                  before=before, days=days)
+            return result or {"days": [], "next_before": None}
+
         if path == "/api/memories":
             search = qs.get("search", [""])[0]
             result = (_daemon_call("recall", timeout=5.0, query=search, n=50) if search
@@ -565,6 +575,28 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/eyemoeba/motifs":
             result = _daemon_call("eyemoeba_motifs", timeout=5.0, n=20)
             return result or {"motifs": []}
+
+        if path == "/api/eyemoeba/gallery":
+            sort = qs.get("sort", ["resonance"])[0]
+            try:
+                limit = int(qs.get("limit", ["48"])[0])
+                offset = int(qs.get("offset", ["0"])[0])
+            except ValueError:
+                limit, offset = 48, 0
+            result = _daemon_call("eyemoeba_gallery", timeout=8.0,
+                                  sort=sort, limit=limit, offset=offset)
+            return result or {"motifs": [], "total": 0,
+                              "pattern_traces": {"count": 0}}
+
+        if path == "/api/eyemoeba/motif":
+            term = qs.get("term", [""])[0]
+            try:
+                limit = int(qs.get("limit", ["24"])[0])
+            except ValueError:
+                limit = 24
+            result = _daemon_call("eyemoeba_motif", timeout=5.0,
+                                  term=term, limit=limit)
+            return result or {"error": "daemon unreachable"}
 
         # ── the seats as one instrument ───────────────────────────────────────
         if path == "/api/ensemble/start" and method == "POST":

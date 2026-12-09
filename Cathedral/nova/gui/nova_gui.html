@@ -291,6 +291,21 @@
   button.warn   { border-color: var(--warn); color: var(--warn); }
   button.sm     { padding: 5px 10px; font-size: 10px; }
 
+  .kg-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .kg-swatch {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-right: 6px;
+    vertical-align: middle;
+  }
+
   .btn-row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 
   /* ── Inputs ── */
@@ -574,6 +589,60 @@
     line-height: 1.6;
     margin-bottom: 4px;
   }
+  .tl-day { margin-bottom: 16px; }
+  .tl-date {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 1px;
+    color: var(--accent);
+    margin: 4px 0 8px;
+  }
+  .tl-crypt {
+    border-left: 2px solid var(--warn);
+    padding: 8px 10px;
+    margin-bottom: 6px;
+    background: rgba(255, 176, 32, 0.06);
+    font-size: 12px;
+    line-height: 1.55;
+  }
+  .tl-crypt-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 1px;
+    color: var(--warn);
+    margin-bottom: 4px;
+  }
+  .tl-kind {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 1px;
+    color: var(--purple);
+  }
+  .mem-item.crypted { opacity: 0.75; }
+
+  .motif-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 8px;
+  }
+  .motif-card {
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    padding: 10px 12px;
+    cursor: pointer;
+  }
+  .motif-card:hover { border-color: var(--accent); }
+  .motif-word {
+    font-family: var(--mono);
+    color: var(--accent);
+    font-size: 14px;
+    letter-spacing: 1px;
+  }
+  .motif-domains { font-size: 12px; color: var(--text); margin: 4px 0; line-height: 1.4; }
+  .motif-meta { font-family: var(--mono); font-size: 10px; color: var(--text-dim); }
+  .motif-card.earlier { opacity: 0.72; }
+
   .mem-item .mem-meta {
     font-family: var(--mono);
     font-size: 10px;
@@ -807,6 +876,9 @@
     <div class="nav-section" style="margin-top:10px">Consciousness</div>
     <div class="nav-item" onclick="showView('rosewindow',this)">
         <span class="icon">◈</span> Rose Window
+    </div>
+    <div class="nav-item" onclick="showView('motifs',this)">
+        <span class="icon">✧</span> Motifs
     </div>
     <div class="nav-item" onclick="showView('chapel',this)">
       <span class="icon">✦</span> Entity Chapel
@@ -1078,7 +1150,8 @@
         <div id="eyemoeba-motifs-panel" style="display:none;margin-top:12px">
           <div class="e-label" style="display:flex;align-items:center;gap:8px">
             DETECTED PATTERNS — real cross-domain analysis
-            <button onclick="eyemoebaScan()" style="margin-left:auto;font-size:10px;padding:2px 8px">SCAN NOW</button>
+            <button onclick="gotoView('motifs')" style="margin-left:auto;font-size:10px;padding:2px 8px">GALLERY</button>
+            <button onclick="eyemoebaScan()" style="font-size:10px;padding:2px 8px">SCAN NOW</button>
           </div>
           <div style="font-size:10px;color:var(--text-dim);margin:2px 0 4px">Click a pattern to have Eyemoeba explain what it means · 💤 to let neuronode dream on it.</div>
           <div id="eyemoeba-motifs-list" style="font-size:12px;line-height:1.7"></div>
@@ -1204,7 +1277,19 @@
     <!-- MEMORIES -->
     <div id="view-memories" class="section">
       <div class="card">
-        <div class="card-title">Memory Archive</div>
+        <div class="card-title">Memory Timeline
+          <span style="margin-left:auto;font-size:10px;color:var(--text-dim)">READ ONLY</span>
+        </div>
+        <div style="font-size:12px;color:var(--text-dim);margin-bottom:8px">
+          Conversations, reflections, and entity memories, newest day first. Crypt summaries head the older stretches they folded. Nothing here is edited or deleted.
+        </div>
+        <div id="memory-timeline"><div class="empty-state">Open this panel to load the timeline.</div></div>
+        <div class="btn-row">
+          <button id="timeline-more" onclick="loadMemoryTimeline(true)" style="display:none">Earlier days</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-title">Search</div>
         <div class="search-row">
           <input type="text" id="mem-search" placeholder="Search memories…" onkeydown="if(event.key==='Enter')searchMemories()">
           <button onclick="searchMemories()">SEARCH</button>
@@ -1217,13 +1302,35 @@
           <span style="margin-left:auto;font-size:10px;color:var(--text-dim)" id="crypt-status-line">—</span>
         </div>
         <div style="font-size:12px;color:var(--text-dim);margin-bottom:8px">
-          Old conversations beyond the active window get folded into a compressed summary — nothing is deleted, this just keeps the archive above from drowning in ancient history.
+          Old conversations beyond the active window get folded into a compressed summary — nothing is deleted. The timeline above uses those summaries as headers and still shows the original lines.
         </div>
         <div class="btn-row">
           <button onclick="refreshCrypt()">REFRESH</button>
           <button onclick="runCryptConsolidate()">COMPRESS NOW</button>
         </div>
         <div id="crypt-list" style="margin-top:10px"><div class="empty-state">Click REFRESH to view crypt entries.</div></div>
+      </div>
+    </div>
+
+    <!-- EYEMOEBA MOTIFS -->
+    <div id="view-motifs" class="section">
+      <div class="card">
+        <div class="card-title">Eyemoeba Motifs
+          <span id="motif-pattern-count" style="margin-left:auto;font-size:10px;color:var(--text-dim)"></span>
+        </div>
+        <div style="font-size:12px;color:var(--text-dim);margin-bottom:8px">
+          Words that crossed domains. Resonance is the flow recorded when the motif was written down. Legacy pattern traces are counted, not listed.
+        </div>
+        <div class="btn-row" style="margin-top:0">
+          <button id="motif-sort-resonance" class="sm green" onclick="loadMotifGallery('resonance')">By resonance</button>
+          <button id="motif-sort-recency" class="sm" onclick="loadMotifGallery('recency')">By recency</button>
+        </div>
+        <div id="motif-constellation" style="margin-top:12px"></div>
+        <div id="motif-cards" class="motif-grid" style="margin-top:12px"></div>
+        <div class="btn-row">
+          <button id="motif-more" onclick="loadMotifGallery('', true)" style="display:none">More motifs</button>
+        </div>
+        <div id="motif-detail" style="display:none;margin-top:12px"></div>
       </div>
     </div>
 
@@ -1512,6 +1619,10 @@
         <div id="kg-domain-filter" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px">
           <button class="sm green" onclick="loadKnowledgeGraph('')">ALL</button>
         </div>
+        <div id="kg-source-legend" class="kg-legend">
+          <button type="button" class="sm" id="kg-color-toggle" onclick="toggleKgColorMode()">Color by who wrote it</button>
+          <span id="kg-bucket-legend" style="display:contents"></span>
+        </div>
         <div style="position:relative;flex:1;min-height:420px;background:#050a0f;border:1px solid #0d2030;border-radius:4px;overflow:hidden">
           <svg id="kg-svg" width="100%" height="100%" style="display:block;min-height:420px"></svg>
           <div id="kg-empty" style="display:none;position:absolute;left:0;right:0;bottom:8px;text-align:center;color:var(--text-dim);font-family:var(--mono);font-size:12px">
@@ -1522,8 +1633,9 @@
         <div id="kg-node-detail" style="display:none;padding:10px;background:#080e18;border:1px solid #0d2030;border-radius:4px">
           <div style="font-family:var(--mono);font-size:10px;color:var(--text-dim);letter-spacing:2px;margin-bottom:4px">NODE DETAIL</div>
           <div style="font-size:13px;color:var(--accent);margin-bottom:2px" id="kg-node-title">—</div>
-          <div style="font-size:10px;color:var(--purple);font-family:var(--mono);margin-bottom:6px" id="kg-node-domain">—</div>
-          <div style="font-size:12px;color:var(--text);white-space:pre-wrap;max-height:80px;overflow-y:auto" id="kg-node-content">—</div>
+          <div style="font-size:10px;color:var(--purple);font-family:var(--mono);margin-bottom:4px" id="kg-node-domain">—</div>
+          <div style="font-size:11px;font-family:var(--mono);margin-bottom:6px" id="kg-node-source">—</div>
+          <div style="font-size:12px;color:var(--text);white-space:pre-wrap;max-height:220px;overflow-y:auto" id="kg-node-content">—</div>
         </div>
         <!-- Add knowledge form -->
         <div style="padding:10px;background:#080e18;border:1px solid #0d2030;border-radius:4px">
@@ -1758,8 +1870,9 @@ function showView(name, navEl) {
   if (name === 'goals') loadGoals();
   if (name === 'evolution') refreshEvolution();
   if (name === 'reflections') loadReflections();
-  if (name === 'memories') { loadMemories(); refreshCrypt(); }
+  if (name === 'memories') { loadMemoryTimeline(false); refreshCrypt(); }
   if (name === 'rosewindow') { loadKnowledgeGraph(''); refreshGraphHealth(); }
+  if (name === 'motifs') loadMotifGallery(motifSort);
   if (name === 'neuronode') loadNeuronodeStatus();
   if (name === 'bridge') refreshClaudeBridgeStatus();
   if (name === 'herbal') loadHerbal();
@@ -2685,6 +2798,99 @@ function searchMemories() {
   loadMemories(q);
 }
 
+// ── Memory timeline (read-only) ───────────────────────────────────────────────
+let timelineBefore = '';
+let timelineLoading = false;
+
+function formatTimelineDay(iso) {
+  const parts = String(iso || '').split('-').map(Number);
+  if (parts.length < 3 || parts.some(n => !n)) return iso || '';
+  const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+  return dt.toLocaleDateString(undefined, {
+    weekday: 'long', year: 'numeric', month: 'short', day: 'numeric',
+  });
+}
+
+function timelineClock(ts) {
+  const s = String(ts || '');
+  const t = s.includes('T') ? s.split('T')[1] : '';
+  return t ? t.slice(0, 5) : '';
+}
+
+function renderTimelineEvent(e) {
+  const clock = timelineClock(e.ts);
+  if (e.kind === 'reflection') {
+    return `<div class="mem-item">
+      <div class="tl-kind">REFLECTION${e.trigger ? ' · ' + escHtml(e.trigger) : ''}</div>
+      <div class="mem-content">${escHtml(e.content || '')}</div>
+      <div class="mem-meta"><span>${escHtml(clock)}</span></div>
+    </div>`;
+  }
+  if (e.kind === 'entity') {
+    return `<div class="mem-item">
+      <div class="tl-kind">ENTITY · ${escHtml(e.entity || '')}</div>
+      <div class="mem-content"><strong>Q:</strong> ${escHtml(e.q || '')}<br><strong>A:</strong> ${escHtml(e.a || '')}</div>
+      <div class="mem-meta"><span>${escHtml(clock)}</span></div>
+    </div>`;
+  }
+  const folded = e.crypted ? ' <span>FOLDED</span>' : '';
+  return `<div class="mem-item${e.crypted ? ' crypted' : ''}">
+    <div class="tl-kind">CONVERSATION</div>
+    <div class="mem-content"><strong>Q:</strong> ${escHtml(e.q || '')}<br><strong>A:</strong> ${escHtml(e.a || '')}</div>
+    <div class="mem-meta"><span>${escHtml(clock)}</span>${folded}</div>
+  </div>`;
+}
+
+async function loadMemoryTimeline(more) {
+  if (timelineLoading) return;
+  const host = document.getElementById('memory-timeline');
+  const btn = document.getElementById('timeline-more');
+  if (!host) return;
+  timelineLoading = true;
+  if (!more) {
+    timelineBefore = '';
+    host.innerHTML = '<div class="empty-state">Loading…</div>';
+  } else if (btn) {
+    btn.disabled = true;
+  }
+  const params = new URLSearchParams({days: '7'});
+  if (more && timelineBefore) params.set('before', timelineBefore);
+  const data = await apiCall('/api/memories/timeline?' + params.toString());
+  timelineLoading = false;
+  if (btn) btn.disabled = false;
+  if (!data || !data.days) {
+    if (!more) host.innerHTML = '<div class="empty-state">Timeline unavailable — API offline.</div>';
+    return;
+  }
+  if (!more) host.innerHTML = '';
+  if (!data.days.length && !more) {
+    host.innerHTML = '<div class="empty-state">No memories yet.</div>';
+  }
+  data.days.forEach(day => {
+    const block = document.createElement('div');
+    block.className = 'tl-day';
+    let html = `<div class="tl-date">${escHtml(formatTimelineDay(day.date))}</div>`;
+    (day.crypt || []).forEach(c => {
+      html += `<div class="tl-crypt">
+        <div class="tl-crypt-label">CRYPT · ${escHtml(String(c.count))} conversations · #${escHtml(String(c.range_start))}–#${escHtml(String(c.range_end))}</div>
+        <div>${escHtml(c.summary || '')}</div>
+      </div>`;
+    });
+    (day.events || []).forEach(e => { html += renderTimelineEvent(e); });
+    if (day.truncated) {
+      html += `<div class="empty-state">${day.omitted} more from this day are not on this page.</div>`;
+    }
+    block.innerHTML = html;
+    host.appendChild(block);
+  });
+  if (data.next_before) {
+    timelineBefore = data.next_before;
+    if (btn) btn.style.display = '';
+  } else if (btn) {
+    btn.style.display = 'none';
+  }
+}
+
 // ── The Crypt ──────────────────────────────────────────────────────────────
 async function refreshCrypt() {
   const line = document.getElementById('crypt-status-line');
@@ -3472,6 +3678,25 @@ function spectrumColors(n) {
 }
 
 let kgNodes = [], kgEdges = [], kgSelectedNode = null, kgDomainFilter = '', kgHarmony = 0.5;
+let kgBuckets = [];
+let kgBucketFilter = '';
+let kgColorBy = 'domain';
+
+// Roundel colors when the window is painted by who wrote the note.
+// Domain petals keep their spectrum either way — the glass is the subject,
+// the roundel is the writer.
+const BUCKET_COLOR = {
+  owner: '#e8c56b',
+  nova:  '#b06aff',
+  dream: '#5ec8d8',
+  other: '#8aa0b4',
+};
+const BUCKET_LABEL = {
+  owner: 'Your notes & imports',
+  nova:  "Nova's research",
+  dream: 'Dreams & neuronode',
+  other: 'Other',
+};
 
 async function loadKnowledgeGraph(domain = '') {
   kgDomainFilter = domain;
@@ -3488,12 +3713,54 @@ async function loadKnowledgeGraph(domain = '') {
   if (empty) empty.style.display = data.nodes.length ? 'none' : 'flex';
   kgNodes = data.nodes || [];
   kgEdges = data.edges || [];
+  kgBuckets = data.buckets || [];
   if (data.harmony != null) kgHarmony = data.harmony;
   document.getElementById('kg-node-count').textContent = data.truncated
     ? `${kgNodes.length} of ${data.total_nodes} nodes (showing most recent)`
     : `${kgNodes.length} nodes`;
+  renderBucketLegend();
   renderKnowledgeGraph();
   loadKnowledgeDomains();
+}
+
+function renderBucketLegend() {
+  const host = document.getElementById('kg-bucket-legend');
+  if (!host) return;
+  const counts = {};
+  kgNodes.forEach(n => {
+    const id = BUCKET_COLOR[n.bucket] ? n.bucket : 'other';
+    counts[id] = (counts[id] || 0) + 1;
+  });
+  const listed = kgBuckets.length
+    ? kgBuckets
+    : Object.keys(BUCKET_LABEL).map(id => ({id, label: BUCKET_LABEL[id], count: counts[id] || 0}));
+  host.innerHTML = listed.map(b => {
+    if (!BUCKET_COLOR[b.id]) return '';
+    const on = kgBucketFilter === b.id;
+    const col = BUCKET_COLOR[b.id];
+    const n = (typeof b.count === 'number') ? b.count : (counts[b.id] || 0);
+    return `<button type="button" class="sm kg-bucket${on ? ' green' : ''}" `
+      + `onclick="toggleKgBucket('${b.id}')">`
+      + `<span class="kg-swatch" style="background:${col}"></span>`
+      + `${escHtml(b.label || BUCKET_LABEL[b.id])} (${n})</button>`;
+  }).join('');
+}
+
+function toggleKgBucket(id) {
+  if (!BUCKET_COLOR[id]) return;
+  kgBucketFilter = kgBucketFilter === id ? '' : id;
+  renderBucketLegend();
+  renderKnowledgeGraph();
+}
+
+function toggleKgColorMode() {
+  kgColorBy = kgColorBy === 'bucket' ? 'domain' : 'bucket';
+  const btn = document.getElementById('kg-color-toggle');
+  if (btn) {
+    btn.textContent = kgColorBy === 'bucket' ? 'Color by domain' : 'Color by who wrote it';
+    btn.classList.toggle('green', kgColorBy === 'bucket');
+  }
+  renderKnowledgeGraph();
 }
 
 async function loadKnowledgeDomains() {
@@ -3605,10 +3872,11 @@ function renderRoseWindow(svg, nodes, edges, opts = {}) {
         const at = ringCount === 1 ? 0.5 : posInRing / (ringCount - 1);
         const angle = theta + (at - 0.5) * halfW * 1.7;
         const [nx, ny] = P(r0 + rt * (r1 - r0), angle);
+        const bucket = BUCKET_COLOR[n.bucket] ? n.bucket : 'other';
         n._x = nx; n._y = ny;
-        n._color = col;
+        n._color = (opts.colorBy === 'bucket') ? BUCKET_COLOR[bucket] : col;
         n._r = Math.max(3.5, Math.min(13, 5.5 + (n.weight || 1) * 2.5)) * (compact ? 0.85 : 1) * rScale;
-        n._dim = dimmed;
+        n._dim = dimmed || (opts.bucketFilter && bucket !== opts.bucketFilter);
         n._hideLabel = crowded;
       });
     }
@@ -3670,6 +3938,8 @@ function renderKnowledgeGraph() {
     harmony:  kgHarmony,
     selected: kgSelectedNode,
     filter:   kgDomainFilter,
+    bucketFilter: kgBucketFilter,
+    colorBy:  kgColorBy,
   });
   renderRoseHero();
 }
@@ -3681,16 +3951,42 @@ function renderRoseHero() {
   });
 }
 
-function selectKgNode(id) {
+function bucketCaption(node) {
+  const id = BUCKET_COLOR[node.bucket] ? node.bucket : 'other';
+  const fromList = (kgBuckets.find(b => b.id === id) || {}).label;
+  const label = fromList || BUCKET_LABEL[id] || 'Other';
+  const source = node.source ? node.source : 'unspecified';
+  return {id, label, source};
+}
+
+async function selectKgNode(id) {
   kgSelectedNode = kgNodes.find(n => n.id === id) || null;
   renderKnowledgeGraph();
   const panel = document.getElementById('kg-node-detail');
   if (!panel) return;
   if (!kgSelectedNode) { panel.style.display = 'none'; return; }
   panel.style.display = 'block';
-  document.getElementById('kg-node-title').textContent   = kgSelectedNode.label   || '—';
-  document.getElementById('kg-node-domain').textContent  = kgSelectedNode.domain  || '—';
-  document.getElementById('kg-node-content').textContent = kgSelectedNode.content || '—';
+  const cap = bucketCaption(kgSelectedNode);
+  document.getElementById('kg-node-title').textContent  = kgSelectedNode.label  || '—';
+  document.getElementById('kg-node-domain').textContent = kgSelectedNode.domain || '—';
+  const sourceEl = document.getElementById('kg-node-source');
+  sourceEl.textContent = `${cap.label} · ${cap.source}`;
+  sourceEl.style.color = BUCKET_COLOR[cap.id];
+  const body = document.getElementById('kg-node-content');
+  body.textContent = kgSelectedNode.content || '—';
+  // The graph payload carries a short preview. The note itself lives on the
+  // node, so a click reads it back in full along with the source.
+  const full = await apiCall(`/api/knowledge/node?id=${encodeURIComponent(id)}`);
+  if (!kgSelectedNode || kgSelectedNode.id !== id) return;
+  if (full && full.content) {
+    body.textContent = full.content;
+    if (full.source) kgSelectedNode.source = full.source;
+    if (full.bucket && BUCKET_COLOR[full.bucket]) kgSelectedNode.bucket = full.bucket;
+    const again = bucketCaption(kgSelectedNode);
+    const named = full.bucket_label || again.label;
+    sourceEl.textContent = `${named} · ${again.source}`;
+    sourceEl.style.color = BUCKET_COLOR[again.id];
+  }
 }
 
 async function addKnowledge() {
@@ -3749,6 +4045,148 @@ async function weaverRelabel() {
   } else {
     status.textContent = 'Relabel failed: ' + ((data||{}).error || 'offline');
   }
+}
+
+// ── Eyemoeba motif gallery ────────────────────────────────────────────────────
+let motifSort = 'resonance';
+let motifOffset = 0;
+let motifLoading = false;
+
+function motifWhen(ts) {
+  return String(ts || '').replace('T', ' ').slice(0, 16);
+}
+
+function renderMotifConstellation(motifs) {
+  const host = document.getElementById('motif-constellation');
+  if (!host) return;
+  const stars = (motifs || []).slice(0, 12);
+  if (stars.length < 2) { host.innerHTML = ''; return; }
+  const W = 640, H = 260, cx = 320, cy = 130, rx = 250, ry = 88;
+  const pos = stars.map((m, i) => {
+    const a = -Math.PI / 2 + (i * 2 * Math.PI) / stars.length;
+    return {m, x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a)};
+  });
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;background:#050a0f;border:1px solid #0d2030;border-radius:4px">`;
+  let lines = 0;
+  for (let i = 0; i < pos.length; i++) {
+    const di = new Set(pos[i].m.domains || []);
+    for (let j = i + 1; j < pos.length && lines < 24; j++) {
+      if (!(pos[j].m.domains || []).some(d => di.has(d))) continue;
+      lines++;
+      s += `<line x1="${pos[i].x.toFixed(1)}" y1="${pos[i].y.toFixed(1)}" `
+        + `x2="${pos[j].x.toFixed(1)}" y2="${pos[j].y.toFixed(1)}" `
+        + `stroke="#ffd27a" stroke-opacity="0.35" stroke-width="1"/>`;
+    }
+  }
+  pos.forEach(p => {
+    const r = Math.max(4, Math.min(10, 3 + Math.sqrt(p.m.node_count || 1)));
+    s += `<g class="motif-star" data-term="${escHtml(p.m.term)}" style="cursor:pointer">`
+      + `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r.toFixed(1)}" fill="#5ec8d8"/>`
+      + `<text x="${p.x.toFixed(1)}" y="${(p.y + r + 12).toFixed(1)}" text-anchor="middle" `
+      + `fill="#c8dde8" font-size="11" font-family="monospace">${escHtml(p.m.term)}</text></g>`;
+  });
+  s += '</svg>';
+  host.innerHTML = s;
+}
+
+function motifCard(m) {
+  const domains = (m.domains || []).join(' · ');
+  const resonance = (m.resonance == null)
+    ? 'no trace'
+    : `resonance ${Number(m.resonance).toFixed(2)}`;
+  const when = motifWhen(m.last_seen);
+  const earlier = m.current ? '' : ' · earlier scan';
+  return `<div class="motif-card${m.current ? '' : ' earlier'}" data-term="${escHtml(m.term)}">
+    <div class="motif-word">${escHtml(m.term)}</div>
+    <div class="motif-domains">${escHtml(domains)}</div>
+    <div class="motif-meta">${m.node_count} nodes · ${escHtml(resonance)} · ${escHtml(when)}${earlier}</div>
+  </div>`;
+}
+
+function bindMotifClicks(root) {
+  if (!root) return;
+  root.querySelectorAll('[data-term]').forEach(el => {
+    if (el.dataset.bound) return;
+    el.dataset.bound = '1';
+    el.addEventListener('click', () => openMotif(el.dataset.term));
+  });
+}
+
+async function loadMotifGallery(sort, more) {
+  if (motifLoading) return;
+  if (sort) motifSort = sort;
+  const cards = document.getElementById('motif-cards');
+  const btn = document.getElementById('motif-more');
+  if (!cards) return;
+  motifLoading = true;
+  if (!more) {
+    motifOffset = 0;
+    cards.innerHTML = '<div class="empty-state">Loading…</div>';
+  }
+  const byRes = document.getElementById('motif-sort-resonance');
+  const byRec = document.getElementById('motif-sort-recency');
+  if (byRes) byRes.classList.toggle('green', motifSort === 'resonance');
+  if (byRec) byRec.classList.toggle('green', motifSort === 'recency');
+  const data = await apiCall(
+    `/api/eyemoeba/gallery?sort=${encodeURIComponent(motifSort)}&limit=48&offset=${motifOffset}`
+  );
+  motifLoading = false;
+  const note = document.getElementById('motif-pattern-count');
+  if (!data || !Array.isArray(data.motifs)) {
+    if (!more) cards.innerHTML = '<div class="empty-state">Motif gallery unavailable — API offline.</div>';
+    return;
+  }
+  const n = (data.pattern_traces && data.pattern_traces.count) || 0;
+  if (note) note.textContent = n ? `${n} legacy pattern traces, not listed` : '';
+  if (!more) {
+    cards.innerHTML = '';
+    renderMotifConstellation(data.motifs);
+    bindMotifClicks(document.getElementById('motif-constellation'));
+  }
+  if (!data.motifs.length && !more) {
+    cards.innerHTML = '<div class="empty-state">No motifs yet. Eyemoeba records them when a word crosses domains.</div>';
+  }
+  data.motifs.forEach(m => cards.insertAdjacentHTML('beforeend', motifCard(m)));
+  bindMotifClicks(cards);
+  motifOffset += data.motifs.length;
+  if (btn) btn.style.display = (data.total > motifOffset) ? '' : 'none';
+}
+
+async function openMotif(term) {
+  const box = document.getElementById('motif-detail');
+  if (!box || !term) return;
+  box.style.display = 'block';
+  box.innerHTML = `<div class="empty-state">Loading nodes for ${escHtml(term)}…</div>`;
+  const data = await apiCall('/api/eyemoeba/motif?term=' + encodeURIComponent(term));
+  if (!data || data.error) {
+    box.innerHTML = `<div class="empty-state">${escHtml((data && data.error) || 'Could not load this motif.')}</div>`;
+    return;
+  }
+  const domains = (data.domains || []).join(' · ');
+  let html = `<div class="card-title" style="margin-bottom:8px">${escHtml(data.term)} · ${escHtml(domains)}</div>`;
+  if (!data.nodes || !data.nodes.length) {
+    html += '<div class="empty-state">No related nodes are still in the graph.</div>';
+  } else {
+    data.nodes.forEach(n => {
+      html += `<div class="mem-item motif-node" data-node="${Number(n.id)}" style="cursor:pointer">
+        <div class="tl-kind">${escHtml(n.domain || '')}</div>
+        <div class="mem-content"><strong>${escHtml(n.label || '')}</strong><br>${escHtml(n.snippet || '')}</div>
+      </div>`;
+    });
+    if (data.omitted) {
+      html += `<div class="empty-state">${data.omitted} more nodes not shown.</div>`;
+    }
+  }
+  box.innerHTML = html;
+  box.querySelectorAll('.motif-node').forEach(el => {
+    el.addEventListener('click', () => showMotifNode(Number(el.dataset.node)));
+  });
+}
+
+async function showMotifNode(id) {
+  gotoView('rosewindow');
+  if (!kgNodes.find(n => n.id === id)) await loadKnowledgeGraph('');
+  if (kgNodes.find(n => n.id === id)) selectKgNode(id);
 }
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
