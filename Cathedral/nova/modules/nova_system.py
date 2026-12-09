@@ -3,7 +3,7 @@
 nova_system.py — Full system access for Nova.
 
 Nova has root access to her own environment:
-  - Shell command execution (no blocklist)
+  - Shell command execution (no command blocklist; cwd must stay inside $HOME)
   - Package installation / management
   - Process management
   - System information
@@ -28,15 +28,50 @@ from pathlib import Path
 NOVA_ROOT = Path(__file__).parent.parent
 
 
+def _confined_cwd(cwd: str = None) -> str:
+    """Working directory for a shell command. Must resolve inside $HOME.
+
+    The command string itself stays available to the owning user (the socket
+    is owner-only). The directory the command starts in does not: a cwd that
+    resolves outside the home directory is refused before the process starts.
+    """
+    home = Path.home().resolve()
+    if not cwd:
+        return str(home)
+    target = Path(cwd).expanduser().resolve()
+    try:
+        target.relative_to(home)
+    except ValueError as e:
+        raise PermissionError(f"cwd outside home directory: {target}") from e
+    return str(target)
+
+
+def _shell_failure(command: str, t0: float, stderr: str) -> dict:
+    return {
+        "ok": False,
+        "stdout": "",
+        "stderr": stderr,
+        "returncode": -1,
+        "timed_out": False,
+        "command": command,
+        "duration": round(time.time() - t0, 2),
+    }
+
+
 # ── shell execution ───────────────────────────────────────────────────────────
 
 def shell_run(command: str, timeout: int = 60,
               cwd: str = None, env_extra: dict = None) -> dict:
     """
-    Run a shell command with full system access.
+    Run a shell command for the owning user.
+    cwd must resolve inside the home directory; otherwise the command is not started.
     Returns: {ok, stdout, stderr, returncode, timed_out, command, duration}
     """
     t0 = time.time()
+    try:
+        cwd_path = _confined_cwd(cwd)
+    except (PermissionError, OSError) as e:
+        return _shell_failure(command, t0, str(e))
     env = os.environ.copy()
     if env_extra:
         env.update(env_extra)
@@ -48,7 +83,7 @@ def shell_run(command: str, timeout: int = 60,
             capture_output=True,
             text=True,
             timeout=timeout,
-            cwd=cwd or str(Path.home()),
+            cwd=cwd_path,
             env=env,
         )
         return {
@@ -76,12 +111,19 @@ def shell_run(command: str, timeout: int = 60,
 
 
 def shell_run_bg(command: str, cwd: str = None) -> dict:
-    """Launch a command in the background (non-blocking). Returns PID."""
+    """Launch a command in the background (non-blocking). Returns PID.
+
+    cwd must resolve inside the home directory, same boundary as shell_run.
+    """
+    try:
+        cwd_path = _confined_cwd(cwd)
+    except (PermissionError, OSError) as e:
+        return {"ok": False, "error": str(e), "command": command}
     try:
         proc = subprocess.Popen(
             command, shell=True,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            cwd=cwd or str(Path.home()),
+            cwd=cwd_path,
         )
         return {"ok": True, "pid": proc.pid, "command": command}
     except Exception as e:

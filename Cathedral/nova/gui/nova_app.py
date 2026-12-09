@@ -12,6 +12,7 @@ gi.require_version('WebKit2', '4.1')
 from gi.repository import Gtk, WebKit2, GLib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "modules"))
+from socket_path import nova_socket_path, gui_bind_host
 try:
     import mythos as _mythos
 except Exception:                                    # noqa: BLE001
@@ -74,7 +75,7 @@ CATHEDRAL     = HOME / "cathedral"
 GUI_PORT      = 8892
 OLLAMA        = "http://localhost:11434"
 DEFAULT_MODEL = "gemma3:4b"
-DAEMON_SOCKET = "/tmp/nova_socket"
+DAEMON_SOCKET = nova_socket_path()
 
 NEURONODE_DIR    = HOME / "neuronode"
 NEURONODE_PYTHON = NEURONODE_DIR / ".venv" / "bin" / "python"
@@ -1162,26 +1163,28 @@ def main():
         daemon_threads = True
 
     socketserver.TCPServer.allow_reuse_address = True
-    # Bound to all interfaces (not just 127.0.0.1) so friends on the same
-    # network can reach the campaign from their own devices. This exposes the
-    # curated /api/* routes (chat, campaign, entities, goals, memories, ...)
-    # to anyone on the LAN with no authentication — the daemon's genuinely
-    # dangerous commands (shell, pip_install, raw file access) are NOT among
-    # them, but there is no login here, by design, per Chazel's explicit
-    # choice to keep this LAN-only rather than internet-exposed.
-    srv = ThreadedBridgeServer(("0.0.0.0", GUI_PORT), BridgeHandler)
+    # Loopback by default. The bridge has no authentication, and this laptop
+    # is on Tailscale, so 0.0.0.0 published the chat API to the LAN and the
+    # tailnet. Set NOVA_GUI_HOST (for example 0.0.0.0 or a tailnet address)
+    # only when that exposure is deliberate.
+    host = gui_bind_host()
+    srv = ThreadedBridgeServer((host, GUI_PORT), BridgeHandler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    log.info("Nova bridge  http://localhost:%d", GUI_PORT)
-    try:
-        s = _socket.socket(_socket.AF_INET, _socket.SOCK_DGRAM)
-        s.connect(("8.8.8.8", 80))  # no packet actually sent, just picks the local route
-        lan_ip = s.getsockname()[0]
-        s.close()
-        log.info("Nova bridge  (LAN) http://%s:%d", lan_ip, GUI_PORT)
-    except Exception:
-        pass
+    log.info("Nova bridge  http://%s:%d", host, GUI_PORT)
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        try:
+            s = _socket.socket(_socket.AF_INET, _socket.SOCK_DGRAM)
+            s.connect(("8.8.8.8", 80))  # no packet actually sent, just picks the local route
+            lan_ip = s.getsockname()[0]
+            s.close()
+            log.info("Nova bridge  (explicit bind) http://%s:%d", lan_ip, GUI_PORT)
+        except Exception:
+            pass
 
-    url = f"http://localhost:{GUI_PORT}/"
+    # The window must use an address the bind actually accepts. localhost can
+    # resolve to ::1 while the server is on 127.0.0.1.
+    url_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+    url = f"http://{url_host}:{GUI_PORT}/"
     GLib.timeout_add(600, lambda: (NovaCathedralWindow(url, srv), False)[1])
 
     Gtk.main()

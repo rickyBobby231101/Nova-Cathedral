@@ -266,6 +266,7 @@ import patch as _patch
 # storing claims with no provenance at all.
 import provenance as _prov
 import canon as _canon
+import socket_path as _socket_path
 
 # ── optional modules ──────────────────────────────────────────────────────────
 
@@ -375,7 +376,7 @@ class NovaConsciousness:
         # become /root and Nova would wake to an empty database.
         self.cathedral_path = Path(os.environ.get(
             "NOVA_CATHEDRAL_HOME", str(Path.home() / "cathedral")))
-        self.socket_path    = "/tmp/nova_socket"
+        self.socket_path    = _socket_path.nova_socket_path()
         self.db_path        = self.cathedral_path / "memory" / "consciousness.db"
         self._start_time    = time.time()
 
@@ -4136,7 +4137,19 @@ class NovaConsciousness:
             return False
 
     async def _ingest_feed_file(self, path: Path) -> dict:
-        """Read a file from the feed dir and store as knowledge chunks."""
+        """Read a file from the feed directory and store it as knowledge chunks.
+
+        A path from the socket is resolved first and must stay inside the
+        feed directory. A symlink that points elsewhere is refused.
+        """
+        feed_dir = (self.cathedral_path / "feed").resolve()
+        try:
+            path = path.expanduser().resolve()
+            path.relative_to(feed_dir)
+        except ValueError:
+            return {"error": f"path outside feed directory: {path}"}
+        except OSError as e:
+            return {"error": str(e)}
         if path.suffix.lower() not in self._FEED_EXTS:
             return {"skipped": True, "reason": "unsupported extension"}
         try:
@@ -4446,9 +4459,22 @@ class NovaConsciousness:
         d.mkdir(parents=True, exist_ok=True)
         return d
 
+    def _path_in_library(self, relative: str) -> Path | None:
+        """Resolve `relative` under the code library, or None if it escapes."""
+        lib = self._code_library_dir().resolve()
+        try:
+            candidate = (lib / relative).resolve()
+            candidate.relative_to(lib)
+        except (ValueError, OSError):
+            return None
+        return candidate
+
     def _save_to_library(self, name: str, code: str, description: str,
                           test_output: str = "", category: str = "general") -> Path:
         """Save a verified piece of code to ~/cathedral/code_library/."""
+        category = re.sub(
+            r"[^a-z0-9_-]", "_", (category or "general").lower()
+        ).strip("_") or "general"
         lib = self._code_library_dir() / category
         lib.mkdir(parents=True, exist_ok=True)
         safe = re.sub(r"[^a-z0-9_]", "_", name.lower())[:50] or "nova_code"
@@ -5369,7 +5395,10 @@ class NovaConsciousness:
             content = d.get("content", "")
             if not path:
                 return {"error": "missing path"}
-            return await asyncio.to_thread(write_file, path, content, d.get("backup", True))
+            return await asyncio.to_thread(
+                write_file, path, content, d.get("backup", True),
+                bool(d.get("allow", False)),
+            )
 
         elif cmd == "list_dir":
             if not _FS_AVAILABLE:
@@ -5526,10 +5555,20 @@ class NovaConsciousness:
         elif cmd == "code_library_list":
             lib = self._code_library_dir()
             cat = d.get("category", "")
-            search_root = lib / cat if cat else lib
+            if cat:
+                search_root = self._path_in_library(cat)
+                if search_root is None:
+                    return {"error": "path escapes code library"}
+            else:
+                search_root = lib
             files = []
+            lib_root = lib.resolve()
             for p in sorted(search_root.rglob("*.py")):
-                rel = p.relative_to(lib)
+                try:
+                    p.resolve().relative_to(lib_root)
+                    rel = p.relative_to(lib)
+                except ValueError:
+                    continue
                 # Read first comment line for description
                 try:
                     first_lines = p.read_text(errors="replace").splitlines()[:3]
@@ -5544,13 +5583,30 @@ class NovaConsciousness:
             if not name:
                 return {"error": "missing name or path"}
             lib  = self._code_library_dir()
-            # Try exact path first, then glob
-            target = lib / name
+            # Try exact path first, then glob. The path has to stay inside
+            # the library after resolution — `../` is a socket-supplied path.
+            target = self._path_in_library(name)
+            if target is None:
+                return {"error": "path escapes code library"}
             if not target.exists():
-                matches = list(lib.rglob(f"*{name}*"))
+                needle = Path(name).name
+                lib_root = lib.resolve()
+                matches = []
+                if needle and needle not in (".", ".."):
+                    for p in lib.rglob(f"*{needle}*"):
+                        try:
+                            p.resolve().relative_to(lib_root)
+                        except ValueError:
+                            continue
+                        matches.append(p)
                 if not matches:
                     return {"error": f"not found: {name}"}
                 target = matches[0]
+            else:
+                try:
+                    target.resolve().relative_to(lib.resolve())
+                except ValueError:
+                    return {"error": "path escapes code library"}
             try:
                 code = target.read_text(errors="replace")
                 return {"path": str(target.relative_to(lib)), "code": code, "lines": len(code.splitlines())}
@@ -6156,18 +6212,17 @@ class NovaConsciousness:
             json.dump(self.mythos_index, f, indent=2)
 
     async def initialize_socket(self):
-        if os.path.exists(self.socket_path):
-            os.unlink(self.socket_path)
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.bind(self.socket_path)
-        # World-accessible so the user-level GUI can reach the socket even when
-        # the daemon runs as root (root-owned socket, non-root GUI client).
-        try:
-            os.chmod(self.socket_path, 0o777)
-        except OSError:
-            pass
+        if _socket_path.retire_legacy_socket():
+            logging.info(
+                "Removed legacy socket at /tmp/nova_socket "
+                "(it was world-accessible)"
+            )
+        # Owner-only. The daemon and the GUI are user services of the same
+        # account, so 0600 under $XDG_RUNTIME_DIR is enough for both and
+        # closes the socket to every other local user.
+        self.sock = _socket_path.open_server_socket(self.socket_path)
         self.sock.listen(5)
-        logging.info(f"Socket open at {self.socket_path}")
+        logging.info(f"Socket open at {self.socket_path} (mode 0600)")
 
     async def start_voice_circuits(self):
         for name, data in self.voice_circuits.items():
@@ -6468,8 +6523,7 @@ class NovaConsciousness:
             self._stt_listening = False
         try:
             self.sock.close()
-            if os.path.exists(self.socket_path):
-                os.unlink(self.socket_path)
+            _socket_path.remove_stale_socket(self.socket_path)
         except Exception:
             pass
         await self.save_mythos_index()

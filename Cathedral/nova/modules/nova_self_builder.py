@@ -33,6 +33,27 @@ BUILD_LOG    = NOVA_ROOT.parent.parent / "cathedral" / "self_builds" / "build_lo
 RESTART_FLAG = Path("/tmp/nova_self_restart")
 
 
+def _source_path(path: str) -> Path:
+    """Resolve a source path and require it to stay inside NOVA_ROOT.
+
+    Relative paths are joined to the source tree. Absolute paths, and
+    relative paths that climb out with '..', are refused once resolved —
+    including when a symlink inside the tree points outside it.
+    """
+    p = Path(path)
+    if not p.is_absolute():
+        p = NOVA_ROOT / p
+    p = p.resolve()
+    root = NOVA_ROOT.resolve()
+    try:
+        p.relative_to(root)
+    except ValueError as e:
+        raise PermissionError(
+            f"refusing path outside Nova source tree ({root}): {p}"
+        ) from e
+    return p
+
+
 # ── source file management ────────────────────────────────────────────────────
 
 def list_source_files() -> list[dict]:
@@ -58,9 +79,10 @@ def list_source_files() -> list[dict]:
 
 def read_source(path: str) -> dict:
     """Read a source file. Returns {content, lines, path}."""
-    p = Path(path)
-    if not p.is_absolute():
-        p = NOVA_ROOT / path
+    try:
+        p = _source_path(path)
+    except (PermissionError, OSError) as e:
+        return {"error": str(e)}
     try:
         content = p.read_text(errors="replace")
         return {"content": content, "lines": len(content.splitlines()), "path": str(p)}
@@ -70,11 +92,20 @@ def read_source(path: str) -> dict:
         return {"error": str(e)}
 
 
-def syntax_check(path: str) -> dict:
-    """Check Python syntax. Returns {ok, error, path}."""
-    p = Path(path)
-    if not p.is_absolute():
-        p = NOVA_ROOT / path
+def syntax_check(path: str, confine: bool = True) -> dict:
+    """Check Python syntax. Returns {ok, error, path}.
+
+    Socket callers pass a source path, which must stay inside NOVA_ROOT.
+    write_source compiles a throwaway temp file before touching the tree;
+    that file is not a source path, so it calls this with confine=False.
+    """
+    if confine:
+        try:
+            p = _source_path(path)
+        except (PermissionError, OSError) as e:
+            return {"ok": False, "error": str(e), "path": path}
+    else:
+        p = Path(path)
     try:
         py_compile.compile(str(p), doraise=True)
         return {"ok": True, "path": str(p)}
@@ -118,9 +149,10 @@ def write_source(path: str, content: str,
     - Logs the modification
     Returns {ok, path, backup, error}
     """
-    p = Path(path)
-    if not p.is_absolute():
-        p = NOVA_ROOT / path
+    try:
+        p = _source_path(path)
+    except (PermissionError, OSError) as e:
+        return {"ok": False, "path": path, "error": str(e)}
 
     # Syntax check new content before touching the file
     if not skip_syntax_check and p.suffix == ".py":
@@ -128,7 +160,7 @@ def write_source(path: str, content: str,
             tmp.write(content)
             tmp_path = tmp.name
         try:
-            check = syntax_check(tmp_path)
+            check = syntax_check(tmp_path, confine=False)
         finally:
             os.unlink(tmp_path)
         if not check["ok"]:
@@ -164,9 +196,10 @@ def write_source(path: str, content: str,
 
 def revert(path: str) -> dict:
     """Restore the most recent backup of a file."""
-    p = Path(path)
-    if not p.is_absolute():
-        p = NOVA_ROOT / path
+    try:
+        p = _source_path(path)
+    except (PermissionError, OSError) as e:
+        return {"ok": False, "error": str(e), "path": path}
 
     stem = p.stem
     backups = sorted(BACKUP_DIR.glob(f"{stem}__*.py"), reverse=True)

@@ -60,7 +60,7 @@ curl http://localhost:8892/api/cathedral-analysis
 ## 🛠️ System Integration
 
 - `nova-interactive.service`: enables Nova Desktop on boot
-- `/tmp/nova_socket`: socket bridge to local daemons
+- `$XDG_RUNTIME_DIR/nova_socket`: owner-only socket bridge to the local daemon
 - Markdown-based memory logs and consciousness insights
 
 ---
